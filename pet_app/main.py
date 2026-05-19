@@ -22,6 +22,8 @@ from tray_manager import (TrayManager,
                           CMD_EXIT, CMD_SHOW_HIDE)
 from config_manager import (load_config, save_config,
                             set_auto_start, get_auto_start)
+from dialogue_data import DIALOGUES
+from dialogue_bubble import show_dialogue, cleanup_dialogue
 
 PET_W, PET_H = 128, 170
 NAME_ZONE_H = 24
@@ -141,6 +143,10 @@ class DesktopPet(QWidget):
         self.cmd_queue = cmd_queue
         self.tray = None
         self._callback = None
+        self._dialogue = None
+        self._last_interaction = time.time()
+        self._last_dialogue = 0.0
+        self._greeted = False
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -310,6 +316,7 @@ class DesktopPet(QWidget):
         if self.win_mgr:
             self.win_mgr.set_topmost()
         self._sync_tray()
+        self._say("callback")
 
     # ── Main tick ──────────────────────────────────────────
     def _tick(self):
@@ -325,6 +332,7 @@ class DesktopPet(QWidget):
             self.engine.set_state(PetState.IDLE)
             self._schedule_next_snap()
 
+        self._dialogue_check()
         self._update_roam(self._dt)
         self.update()
 
@@ -382,6 +390,58 @@ class DesktopPet(QWidget):
             remaining = max(0, int(self._snap_stay_until - time.time()))
             tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
         self.setToolTip(tip)
+
+    # ── Dialogue system ────────────────────────────────────
+    def _say(self, trigger: str):
+        """Show a random dialogue line for the current skin + trigger."""
+        now = time.time()
+        if now - self._last_dialogue < 3.0:
+            return
+        skin = self.engine.skin_name
+        skin_key = skin if skin in DIALOGUES else "default"
+        entries = [e for e in DIALOGUES.get(skin_key, []) if e["trigger"] == trigger]
+        if not entries:
+            entries = [e for e in DIALOGUES.get("default", []) if e["trigger"] == trigger]
+        if not entries:
+            return
+        lines = entries[0]["lines"]
+        text = random.choice(lines)
+        self._last_dialogue = now
+        # Clean old dialogue
+        if self._dialogue is not None:
+            cleanup_dialogue(self._dialogue)
+            self._dialogue = None
+        self._dialogue = show_dialogue(self, self.engine.pet_name, text, skin_key)
+        self._last_interaction = now
+
+    def _dialogue_check(self):
+        """Periodic check for time-based dialogue triggers."""
+        now = time.time()
+        hour = time.localtime().tm_hour
+        elapsed = now - self._last_interaction
+
+        # Greeting on first launch
+        if not self._greeted and elapsed > 2.0:
+            self._greeted = True
+            self._say("greeting")
+            return
+
+        # Late night check (every 5 min between 23:00-05:00)
+        if hour >= 23 or hour <= 5:
+            if random.random() < 0.0003:
+                self._say("late_night")
+
+        # Remind rest after 30 min no interaction
+        if elapsed > 1800 and random.random() < 0.0006:
+            self._say("remind_rest")
+
+        # Long idle after 10 min
+        if elapsed > 600 and random.random() < 0.0004:
+            self._say("long_idle")
+
+        # Low mood
+        if self.mood < 40 and random.random() < 0.0005:
+            self._say("idle_low_mood")
 
     # ── Tray commands ──────────────────────────────────────
     def _poll_commands(self):
@@ -522,6 +582,7 @@ class DesktopPet(QWidget):
             else:
                 self.engine.set_state(PetState.CLICK, 1.0)
                 self.mood = min(100, self.mood + 3)
+            self._say("click")
         elif event.button() == Qt.RightButton:
             self._show_context_menu(event.globalPosition().toPoint())
 
@@ -608,15 +669,18 @@ class DesktopPet(QWidget):
             self.mood = min(100, self.mood + 15)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
+            self._say("feeding")
         elif action == drink:
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
+            self._say("feeding")
         elif action == play:
             self.mood = min(100, self.mood + 25)
             self.engine.set_state(PetState.SPECIAL, 2.0)
             self._show_name_temp()
+            self._say("feeding")
         elif action == rename_action:
             self._handle_command(CMD_RENAME)
         elif action == name_toggle:
@@ -649,6 +713,8 @@ class DesktopPet(QWidget):
         if self.win_mgr:
             self.config["transparent_mode"] = self.win_mgr.transparent
         self._hide_callback()
+        if self._dialogue is not None:
+            cleanup_dialogue(self._dialogue)
         save_config(self.config)
         if self.tray:
             self.tray.stop()
