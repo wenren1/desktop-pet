@@ -6,6 +6,7 @@ MIT License.
 import sys
 import random
 import time
+import math
 import queue
 
 from PySide6.QtWidgets import (QApplication, QWidget, QMenu,
@@ -26,6 +27,7 @@ PET_W, PET_H = 128, 170
 NAME_ZONE_H = 24
 SNAP_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180]
 SNAP_MAX_MINUTES = 180
+CALLBACK_SIZE = 30
 
 
 def _fmt_minutes(m: int) -> str:
@@ -38,12 +40,101 @@ def _fmt_minutes(m: int) -> str:
     return f"{h}小时{r}分钟"
 
 
+def _closest_edge(x, y, w, h, screen):
+    """Return (edge_name, target_x, target_y) for the nearest screen edge."""
+    edges = {
+        "left":   (screen.left(), y),
+        "right":  (screen.right() - w, y),
+        "top":    (x, screen.top()),
+        "bottom": (x, screen.bottom() - h),
+    }
+    name = min(edges, key=lambda e:
+        abs(x - edges[e][0]) + abs(y - edges[e][1]))
+    return name, edges[name][0], edges[name][1]
+
+
+class CallbackWidget(QWidget):
+    """Semi-transparent indicator at screen edge to restore hidden pet."""
+
+    def __init__(self, owner, x, y, pet_name):
+        super().__init__()
+        self._owner = owner
+        self._pet_name = pet_name
+        self._hovered = False
+        self._pulse = 0.0
+
+        self.setWindowFlags(
+            Qt.FramelessWindowHint |
+            Qt.WindowStaysOnTopHint |
+            Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_Hover)
+        self.setMouseTracking(True)
+        self.setFixedSize(CALLBACK_SIZE, CALLBACK_SIZE)
+        self.move(x, y)
+
+        self._wm = WindowManager(int(self.winId()))
+        self._wm.set_topmost()
+        self._wm.disable_transparent()
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.timeout.connect(self._on_pulse)
+        self._anim_timer.start(60)
+
+        self.setToolTip(f"点击唤回 {pet_name}")
+
+        self.show()
+
+    def _on_pulse(self):
+        self._pulse += 0.08
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        alpha = int(140 + 80 * math.sin(self._pulse)) if self._hovered else int(60 + 40 * math.sin(self._pulse))
+        alpha = max(40, min(255, alpha))
+        body = QColor(255, 160, 180, alpha)
+        border = QColor(255, 255, 255, min(255, alpha + 60))
+
+        p.setBrush(body)
+        p.setPen(QPen(border, 2))
+        p.drawEllipse(4, 4, CALLBACK_SIZE - 8, CALLBACK_SIZE - 8)
+
+        p.setPen(QPen(QColor(255, 255, 255, alpha), 2))
+        mid = CALLBACK_SIZE // 2
+        p.drawLine(mid, 8, mid, CALLBACK_SIZE - 12)
+        p.drawLine(mid - 4, mid - 2, mid, 8)
+        p.drawLine(mid + 4, mid - 2, mid, 8)
+        p.end()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._owner.show_pet()
+
+    def cleanup(self):
+        self._anim_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
 class DesktopPet(QWidget):
     def __init__(self, config: dict, cmd_queue: queue.Queue):
         super().__init__()
         self.config = config
         self.cmd_queue = cmd_queue
         self.tray = None
+        self._callback = None
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -64,22 +155,18 @@ class DesktopPet(QWidget):
         self.engine = PetEngine()
         self.win_mgr = None
 
-        # Status
         self.mood = 80
         self.hunger = 20
         self.thirst = 20
 
-        # Drag
         self._dragging = False
         self._drag_offset = QPoint()
 
-        # Roam
         self._roam_target = None
         self._idle_time = 0.0
         self._roam_idle_threshold = 6.0
         self._speed = 60.0
 
-        # Name visibility
         self._name_visible = True
         self._name_hide_timer = QTimer(self)
         self._name_hide_timer.setSingleShot(True)
@@ -87,7 +174,6 @@ class DesktopPet(QWidget):
         if config.get("name_auto_hide", True):
             self._reset_name_timer()
 
-        # Edge snap
         self._snap_target = None
         self._snap_stay_until = 0.0
         self._snap_duration = config.get("snap_duration_minutes", 15) * 60
@@ -95,7 +181,6 @@ class DesktopPet(QWidget):
         self._snap_timer.timeout.connect(self._trigger_edge_snap)
         self._schedule_next_snap()
 
-        # Game loop
         fps = config.get("fps", 30)
         self._dt = 1.0 / fps if fps > 0 else 1.0 / 30
 
@@ -166,28 +251,17 @@ class DesktopPet(QWidget):
         if self.win_mgr and not self.win_mgr.transparent:
             self._schedule_next_snap()
             return
-
         self._do_snap()
 
     def _do_snap(self):
         screen = QApplication.primaryScreen().availableGeometry()
         cx, cy = self.x(), self.y()
-
-        edges = {
-            "left": QPoint(screen.left(), cy),
-            "right": QPoint(screen.right() - PET_W, cy),
-            "top": QPoint(cx, screen.top()),
-            "bottom": QPoint(cx, screen.bottom() - PET_H),
-        }
-        nearest = min(edges, key=lambda e:
-            abs(cx - edges[e].x()) + abs(cy - edges[e].y()))
-        target = edges[nearest]
-
-        self._snap_target = target
-        self._roam_target = QPoint(target)
+        _, tx, ty = _closest_edge(cx, cy, PET_W, PET_H, screen)
+        self._snap_target = QPoint(tx, ty)
+        self._roam_target = QPoint(tx, ty)
         self.engine.set_state(PetState.WALK)
-        self.engine.walk_target_x = target.x()
-        self.engine.walk_target_y = target.y()
+        self.engine.walk_target_x = tx
+        self.engine.walk_target_y = ty
         self._snap_stay_until = time.time() + self._snap_duration
 
     def set_snap_duration_minutes(self, minutes: int):
@@ -202,6 +276,33 @@ class DesktopPet(QWidget):
     @property
     def is_snapped(self):
         return self._snap_target is not None
+
+    # ── Callback widget management ─────────────────────────
+    def _show_callback(self):
+        if self._callback is not None:
+            return
+        screen = QApplication.primaryScreen().availableGeometry()
+        cx, cy = self.x(), self.y()
+        edge, tx, ty = _closest_edge(cx, cy, CALLBACK_SIZE, CALLBACK_SIZE, screen)
+        # Clamp along edge
+        if edge in ("left", "right"):
+            ty = max(screen.top(), min(screen.bottom() - CALLBACK_SIZE, cy))
+        else:
+            tx = max(screen.left(), min(screen.right() - CALLBACK_SIZE, cx))
+        self._callback = CallbackWidget(self, tx, ty, self.engine.pet_name)
+
+    def _hide_callback(self):
+        if self._callback is not None:
+            self._callback.cleanup()
+            self._callback = None
+
+    def show_pet(self):
+        """Called by CallbackWidget click to restore pet."""
+        self._hide_callback()
+        self.show()
+        self._show_name_temp()
+        if self.win_mgr:
+            self.win_mgr.set_topmost()
 
     # ── Main tick ──────────────────────────────────────────
     def _tick(self):
@@ -272,9 +373,7 @@ class DesktopPet(QWidget):
                f"心情: {self.mood}  饱腹: {100 - self.hunger}  饮水: {100 - self.thirst}")
         if self._snap_target is not None:
             remaining = max(0, int(self._snap_stay_until - time.time()))
-            m = remaining // 60
-            s = remaining % 60
-            tip += f"\n[吸附中] 剩余 {m}分{s}秒"
+            tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
         self.setToolTip(tip)
 
     # ── Tray commands ──────────────────────────────────────
@@ -325,7 +424,9 @@ class DesktopPet(QWidget):
         elif cmd == CMD_SHOW_HIDE:
             if self.isVisible():
                 self.hide()
+                self._show_callback()
             else:
+                self._hide_callback()
                 self.show()
                 self._show_name_temp()
                 if self.win_mgr:
@@ -345,31 +446,25 @@ class DesktopPet(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        # Name label
         show_name = self._name_visible or not self.config.get("name_auto_hide", True)
         self.engine.render_name(painter, PET_W, show_name)
 
-        # Pet body below name zone
         painter.save()
         painter.translate(0, NAME_ZONE_H)
         self.engine.render_pet(painter, PET_W, PET_W)
         painter.restore()
 
-        # Status bars
         painter.save()
         painter.translate(0, NAME_ZONE_H)
         self._draw_status_bars(painter)
         painter.restore()
 
-        # Snap indicator
         if self._snap_target is not None:
             self._draw_snap_indicator(painter)
 
     def _draw_snap_indicator(self, painter: QPainter):
         remaining = max(0, int(self._snap_stay_until - time.time()))
-        m = remaining // 60
-        s = remaining % 60
-        text = f"吸附 {m}:{s:02d}"
+        text = f"吸附 {remaining // 60}:{remaining % 60:02d}"
         font = QFont("Microsoft YaHei", 8)
         painter.setFont(font)
         fm = painter.fontMetrics()
@@ -435,7 +530,6 @@ class DesktopPet(QWidget):
         self.config["window_x"] = self.x()
         self.config["window_y"] = self.y()
 
-        # Check if dragged to screen edge → snap
         snap_dist = self.config.get("edge_snap_distance", 40)
         screen = QApplication.primaryScreen().availableGeometry()
         cx, cy = self.x(), self.y()
@@ -478,7 +572,6 @@ class DesktopPet(QWidget):
 
         menu.addSeparator()
 
-        # Snap duration submenu
         snap_menu = menu.addMenu("吸附时间")
         current_dur = self.config.get("snap_duration_minutes", 15)
         for opt in SNAP_DURATION_OPTIONS:
@@ -535,7 +628,6 @@ class DesktopPet(QWidget):
             skin = action.text().rstrip(" ✓")
             self._handle_command((CMD_SWITCH_SKIN, skin))
         else:
-            # Check snap duration options
             for opt in SNAP_DURATION_OPTIONS:
                 if action and action.text().rstrip(" ✓") == _fmt_minutes(opt):
                     self.set_snap_duration_minutes(opt)
@@ -547,6 +639,7 @@ class DesktopPet(QWidget):
         self.config["window_y"] = self.y()
         if self.win_mgr:
             self.config["transparent_mode"] = self.win_mgr.transparent
+        self._hide_callback()
         save_config(self.config)
         if self.tray:
             self.tray.stop()
