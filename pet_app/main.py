@@ -24,6 +24,18 @@ from config_manager import (load_config, save_config,
 
 PET_W, PET_H = 128, 170
 NAME_ZONE_H = 24
+SNAP_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180]
+SNAP_MAX_MINUTES = 180
+
+
+def _fmt_minutes(m: int) -> str:
+    if m < 60:
+        return f"{m}分钟"
+    h = m // 60
+    r = m % 60
+    if r == 0:
+        return f"{h}小时"
+    return f"{h}小时{r}分钟"
 
 
 class DesktopPet(QWidget):
@@ -72,11 +84,13 @@ class DesktopPet(QWidget):
         self._name_hide_timer = QTimer(self)
         self._name_hide_timer.setSingleShot(True)
         self._name_hide_timer.timeout.connect(self._hide_name)
-        self._reset_name_timer()
+        if config.get("name_auto_hide", True):
+            self._reset_name_timer()
 
         # Edge snap
         self._snap_target = None
         self._snap_stay_until = 0.0
+        self._snap_duration = config.get("snap_duration_minutes", 15) * 60
         self._snap_timer = QTimer(self)
         self._snap_timer.timeout.connect(self._trigger_edge_snap)
         self._schedule_next_snap()
@@ -120,20 +134,24 @@ class DesktopPet(QWidget):
 
     def _show_name_temp(self):
         self._name_visible = True
-        if self._name_hide_timer.isActive():
-            self._name_hide_timer.stop()
-        self._reset_name_timer()
+        if self.config.get("name_auto_hide", True):
+            if self._name_hide_timer.isActive():
+                self._name_hide_timer.stop()
+            self._reset_name_timer()
         self.update()
 
     def enterEvent(self, event):
         self._show_name_temp()
 
     def leaveEvent(self, event):
-        self._reset_name_timer()
+        if self.config.get("name_auto_hide", True):
+            self._reset_name_timer()
 
     # ── Edge snap ──────────────────────────────────────────
     def _schedule_next_snap(self):
         if not self.config.get("edge_snap_enabled", True):
+            return
+        if self._snap_target is not None:
             return
         lo = self.config.get("edge_snap_min_interval", 20)
         hi = self.config.get("edge_snap_max_interval", 90)
@@ -149,30 +167,41 @@ class DesktopPet(QWidget):
             self._schedule_next_snap()
             return
 
+        self._do_snap()
+
+    def _do_snap(self):
         screen = QApplication.primaryScreen().availableGeometry()
-        dist = self.config.get("edge_snap_distance", 40)
         cx, cy = self.x(), self.y()
 
-        # Find nearest edge
         edges = {
-            "left": (cx, screen.top()),
-            "right": (screen.right() - PET_W, screen.top()),
-            "top": (screen.left(), cy),
-            "bottom": (screen.left(), screen.bottom() - PET_H),
+            "left": QPoint(screen.left(), cy),
+            "right": QPoint(screen.right() - PET_W, cy),
+            "top": QPoint(cx, screen.top()),
+            "bottom": QPoint(cx, screen.bottom() - PET_H),
         }
-        # Pick nearest edge
-        nearest = min(edges, key=lambda e: abs(cx - edges[e][0]) + abs(cy - edges[e][1]))
-        tx, ty = edges[nearest]
+        nearest = min(edges, key=lambda e:
+            abs(cx - edges[e].x()) + abs(cy - edges[e].y()))
+        target = edges[nearest]
 
-        self._snap_target = QPoint(tx, ty)
-        self._roam_target = QPoint(tx, ty)
+        self._snap_target = target
+        self._roam_target = QPoint(target)
         self.engine.set_state(PetState.WALK)
-        self.engine.walk_target_x = tx
-        self.engine.walk_target_y = ty
+        self.engine.walk_target_x = target.x()
+        self.engine.walk_target_y = target.y()
+        self._snap_stay_until = time.time() + self._snap_duration
 
-        stay_lo = self.config.get("edge_snap_stay_min", 5)
-        stay_hi = self.config.get("edge_snap_stay_max", 25)
-        self._snap_stay_until = time.time() + random.uniform(stay_lo, stay_hi)
+    def set_snap_duration_minutes(self, minutes: int):
+        minutes = max(15, min(minutes, SNAP_MAX_MINUTES))
+        minutes = (minutes // 15) * 15
+        self._snap_duration = minutes * 60
+        self.config["snap_duration_minutes"] = minutes
+        if self._snap_target is not None:
+            self._snap_stay_until = time.time() + self._snap_duration
+        save_config(self.config)
+
+    @property
+    def is_snapped(self):
+        return self._snap_target is not None
 
     # ── Main tick ──────────────────────────────────────────
     def _tick(self):
@@ -182,7 +211,6 @@ class DesktopPet(QWidget):
 
         self.engine.update_animation(self._dt)
 
-        # Edge snap: if snapped and time is up, release
         if self._snap_target is not None and time.time() > self._snap_stay_until:
             self._snap_target = None
             self._roam_target = None
@@ -203,7 +231,6 @@ class DesktopPet(QWidget):
             self._roam_target = None
             return
 
-        # If headed to a snap target, use that
         target = self._snap_target or self._roam_target
 
         if target is None:
@@ -226,7 +253,6 @@ class DesktopPet(QWidget):
             if dist < 4.0:
                 self.move(tx, ty)
                 if self._snap_target is not None:
-                    # Reached snap target, stay
                     self._roam_target = None
                     self.engine.set_state(PetState.IDLE)
                 else:
@@ -242,10 +268,14 @@ class DesktopPet(QWidget):
         self.mood = max(0, self.mood - 3)
         self.hunger = min(100, self.hunger + 2)
         self.thirst = min(100, self.thirst + 2)
-        self.setToolTip(
-            f"{self.engine.pet_name}\n"
-            f"心情: {self.mood}  饱腹: {100 - self.hunger}  饮水: {100 - self.thirst}"
-        )
+        tip = (f"{self.engine.pet_name}\n"
+               f"心情: {self.mood}  饱腹: {100 - self.hunger}  饮水: {100 - self.thirst}")
+        if self._snap_target is not None:
+            remaining = max(0, int(self._snap_stay_until - time.time()))
+            m = remaining // 60
+            s = remaining % 60
+            tip += f"\n[吸附中] 剩余 {m}分{s}秒"
+        self.setToolTip(tip)
 
     # ── Tray commands ──────────────────────────────────────
     def _poll_commands(self):
@@ -315,20 +345,43 @@ class DesktopPet(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        # Name label at top (in the 24px zone)
-        self.engine.render_name(painter, PET_W, self._name_visible)
+        # Name label
+        show_name = self._name_visible or not self.config.get("name_auto_hide", True)
+        self.engine.render_name(painter, PET_W, show_name)
 
-        # Pet body below the name zone
+        # Pet body below name zone
         painter.save()
         painter.translate(0, NAME_ZONE_H)
         self.engine.render_pet(painter, PET_W, PET_W)
         painter.restore()
 
-        # Status bars (right side, offset below name zone)
+        # Status bars
         painter.save()
         painter.translate(0, NAME_ZONE_H)
         self._draw_status_bars(painter)
         painter.restore()
+
+        # Snap indicator
+        if self._snap_target is not None:
+            self._draw_snap_indicator(painter)
+
+    def _draw_snap_indicator(self, painter: QPainter):
+        remaining = max(0, int(self._snap_stay_until - time.time()))
+        m = remaining // 60
+        s = remaining % 60
+        text = f"吸附 {m}:{s:02d}"
+        font = QFont("Microsoft YaHei", 8)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(text) + 8
+        th = fm.height() + 4
+        tx = (PET_W - tw) // 2
+        ty = NAME_ZONE_H + PET_W - th - 6
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 130))
+        painter.drawRoundedRect(QRect(tx, ty, tw, th), 4, 4)
+        painter.setPen(QPen(QColor(255, 255, 200)))
+        painter.drawText(QRect(tx, ty, tw, th), Qt.AlignCenter, text)
 
     def _draw_status_bars(self, painter: QPainter):
         bar_x = PET_W - 10
@@ -360,6 +413,7 @@ class DesktopPet(QWidget):
                 self.engine.set_state(PetState.CLICK, 1.5)
                 self._roam_target = None
                 self._snap_target = None
+                self._snap_timer.stop()
                 self.mood = min(100, self.mood + 5)
             else:
                 self.engine.set_state(PetState.CLICK, 1.0)
@@ -375,11 +429,26 @@ class DesktopPet(QWidget):
             self._snap_target = None
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self._dragging:
-            self._dragging = False
-            self.config["window_x"] = self.x()
-            self.config["window_y"] = self.y()
+        if event.button() != Qt.LeftButton or not self._dragging:
+            return
+        self._dragging = False
+        self.config["window_x"] = self.x()
+        self.config["window_y"] = self.y()
+
+        # Check if dragged to screen edge → snap
+        snap_dist = self.config.get("edge_snap_distance", 40)
+        screen = QApplication.primaryScreen().availableGeometry()
+        cx, cy = self.x(), self.y()
+        near_left = cx <= screen.left() + snap_dist
+        near_right = cx + PET_W >= screen.right() - snap_dist
+        near_top = cy <= screen.top() + snap_dist
+        near_bottom = cy + PET_H >= screen.bottom() - snap_dist
+
+        if near_left or near_right or near_top or near_bottom:
+            self._do_snap()
+        else:
             save_config(self.config)
+            self._schedule_next_snap()
 
     # ── Right-click context menu ───────────────────────────
     def _show_context_menu(self, pos):
@@ -409,6 +478,20 @@ class DesktopPet(QWidget):
 
         menu.addSeparator()
 
+        # Snap duration submenu
+        snap_menu = menu.addMenu("吸附时间")
+        current_dur = self.config.get("snap_duration_minutes", 15)
+        for opt in SNAP_DURATION_OPTIONS:
+            label = _fmt_minutes(opt)
+            if opt == current_dur:
+                label += " ✓"
+            snap_menu.addAction(label)
+
+        name_hide = self.config.get("name_auto_hide", True)
+        name_toggle = menu.addAction("名字显隐: 自动隐藏" if name_hide else "名字显隐: 始终显示")
+
+        menu.addSeparator()
+
         hide_action = menu.addAction("隐藏")
         exit_action = menu.addAction("退出")
 
@@ -434,6 +517,16 @@ class DesktopPet(QWidget):
             self._show_name_temp()
         elif action == rename_action:
             self._handle_command(CMD_RENAME)
+        elif action == name_toggle:
+            new_state = not self.config.get("name_auto_hide", True)
+            self.config["name_auto_hide"] = new_state
+            if new_state:
+                self._reset_name_timer()
+            else:
+                self._name_hide_timer.stop()
+                self._name_visible = True
+                self.update()
+            save_config(self.config)
         elif action == hide_action:
             self._handle_command(CMD_SHOW_HIDE)
         elif action == exit_action:
@@ -441,6 +534,12 @@ class DesktopPet(QWidget):
         elif action and action.text().rstrip(" ✓") in ("cat", "ghost", "pig", "default"):
             skin = action.text().rstrip(" ✓")
             self._handle_command((CMD_SWITCH_SKIN, skin))
+        else:
+            # Check snap duration options
+            for opt in SNAP_DURATION_OPTIONS:
+                if action and action.text().rstrip(" ✓") == _fmt_minutes(opt):
+                    self.set_snap_duration_minutes(opt)
+                    return
 
     # ── Quit ───────────────────────────────────────────────
     def _quit(self):

@@ -23,6 +23,8 @@ DEFAULTS = {
     "edge_snap_max_interval": 90,
     "edge_snap_stay_min": 5,
     "edge_snap_stay_max": 25,
+    "snap_duration_minutes": 15,
+    "name_auto_hide": True,
     "name_show_duration": 4.0,
 }
 
