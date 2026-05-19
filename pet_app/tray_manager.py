@@ -37,6 +37,7 @@ class TrayManager:
         self.cmd_queue = cmd_queue
         self._transparent = transparent
         self._auto_start = auto_start
+        self._visible = True
         self._icon = None
         self._running = True
         self._thread = None
@@ -76,8 +77,12 @@ class TrayManager:
         def _exit():
             self.cmd_queue.put(CMD_EXIT)
 
+        def _show_hide():
+            self.cmd_queue.put(CMD_SHOW_HIDE)
+
         tp_label = "穿透模式: 开" if self._transparent else "穿透模式: 关"
         as_label = "开机自启: 开" if self._auto_start else "开机自启: 关"
+        vs_label = "隐藏" if self._visible else "显示"
 
         return pystray.Menu(
             pystray.MenuItem(tp_label, _toggle_transparent, checked=lambda item: self._transparent),
@@ -88,6 +93,8 @@ class TrayManager:
                 pystray.MenuItem("小猪", _switch_skin("pig")),
                 pystray.MenuItem("人形", _switch_skin("default")),
             )),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(vs_label, _show_hide),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(as_label, _toggle_autostart, checked=lambda item: self._auto_start),
             pystray.Menu.SEPARATOR,
@@ -154,10 +161,13 @@ class TrayManager:
             except Exception:
                 pass
 
-    def refresh_labels(self, transparent: bool = None, auto_start: bool = None):
+    def refresh_labels(self, transparent: bool = None, auto_start: bool = None,
+                        visible: bool = None):
         """Update state and refresh menu text."""
         if transparent is not None:
             self._transparent = transparent
         if auto_start is not None:
             self._auto_start = auto_start
+        if visible is not None:
+            self._visible = visible
         self._refresh_menu()

@@ -27,7 +27,7 @@ PET_W, PET_H = 128, 170
 NAME_ZONE_H = 24
 SNAP_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180]
 SNAP_MAX_MINUTES = 180
-CALLBACK_SIZE = 30
+CALLBACK_SIZE = 60
 
 
 def _fmt_minutes(m: int) -> str:
@@ -309,6 +309,7 @@ class DesktopPet(QWidget):
         self._show_name_temp()
         if self.win_mgr:
             self.win_mgr.set_topmost()
+        self._sync_tray()
 
     # ── Main tick ──────────────────────────────────────────
     def _tick(self):
@@ -437,6 +438,7 @@ class DesktopPet(QWidget):
                 self._show_name_temp()
                 if self.win_mgr:
                     self.win_mgr.set_topmost()
+            self._sync_tray()
 
         elif cmd == CMD_EXIT:
             self._quit()
@@ -445,7 +447,8 @@ class DesktopPet(QWidget):
         if self.tray:
             self.tray.refresh_labels(
                 transparent=self.win_mgr.transparent if self.win_mgr else True,
-                auto_start=get_auto_start())
+                auto_start=get_auto_start(),
+                visible=self.isVisible())
 
     # ── Paint ──────────────────────────────────────────────
     def paintEvent(self, event):
