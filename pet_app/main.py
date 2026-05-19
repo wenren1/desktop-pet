@@ -62,6 +62,9 @@ class CallbackWidget(QWidget):
         self._pet_name = pet_name
         self._hovered = False
         self._pulse = 0.0
+        self._wm = None
+        self._init_x = x
+        self._init_y = y
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -75,10 +78,6 @@ class CallbackWidget(QWidget):
         self.setFixedSize(CALLBACK_SIZE, CALLBACK_SIZE)
         self.move(x, y)
 
-        self._wm = WindowManager(int(self.winId()))
-        self._wm.set_topmost()
-        self._wm.disable_transparent()
-
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._on_pulse)
         self._anim_timer.start(60)
@@ -86,6 +85,13 @@ class CallbackWidget(QWidget):
         self.setToolTip(f"点击唤回 {pet_name}")
 
         self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
 
     def _on_pulse(self):
         self._pulse += 0.08
@@ -621,7 +627,7 @@ class DesktopPet(QWidget):
                 self.update()
             save_config(self.config)
         elif action == hide_action:
-            self._handle_command(CMD_SHOW_HIDE)
+            QTimer.singleShot(100, lambda: self._handle_command(CMD_SHOW_HIDE))
         elif action == exit_action:
             self._handle_command(CMD_EXIT)
         elif action and action.text().rstrip(" ✓") in ("cat", "ghost", "pig", "default"):
