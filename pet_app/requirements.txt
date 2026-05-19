@@ -1,0 +1,7 @@
+# Desktop Pet - Dependencies
+# All licenses allow commercial closed-source distribution.
+
+PySide6>=6.5.0          # LGPL - Qt official, free for commercial closed-source use
+pystray>=0.19.5         # BSD - freely usable in commercial software
+Pillow>=10.0.0          # HPND (BSD-like) - commercial OK
+pywin32>=306            # PSF - commercial OK
