@@ -5,11 +5,12 @@ MIT License.
 """
 import sys
 import random
+import time
 import queue
 
 from PySide6.QtWidgets import (QApplication, QWidget, QMenu,
                                 QInputDialog)
-from PySide6.QtCore import Qt, QTimer, QPoint
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect
 from PySide6.QtGui import QPainter, QFont, QColor, QPen
 
 from pet_engine import PetEngine, PetState
@@ -21,7 +22,8 @@ from tray_manager import (TrayManager,
 from config_manager import (load_config, save_config,
                             set_auto_start, get_auto_start)
 
-PET_W, PET_H = 128, 144
+PET_W, PET_H = 128, 170
+NAME_ZONE_H = 24
 
 
 class DesktopPet(QWidget):
@@ -29,7 +31,7 @@ class DesktopPet(QWidget):
         super().__init__()
         self.config = config
         self.cmd_queue = cmd_queue
-        self.tray = None  # Set by main()
+        self.tray = None
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -38,7 +40,9 @@ class DesktopPet(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_Hover)
         self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
         self.setFixedSize(PET_W, PET_H)
 
         x = config.get("window_x", 800)
@@ -48,7 +52,7 @@ class DesktopPet(QWidget):
         self.engine = PetEngine()
         self.win_mgr = None
 
-        # Status system
+        # Status
         self.mood = 80
         self.hunger = 20
         self.thirst = 20
@@ -61,7 +65,21 @@ class DesktopPet(QWidget):
         self._roam_target = None
         self._idle_time = 0.0
         self._roam_idle_threshold = 6.0
-        self._speed = 60.0  # pixels per second
+        self._speed = 60.0
+
+        # Name visibility
+        self._name_visible = True
+        self._name_hide_timer = QTimer(self)
+        self._name_hide_timer.setSingleShot(True)
+        self._name_hide_timer.timeout.connect(self._hide_name)
+        self._reset_name_timer()
+
+        # Edge snap
+        self._snap_target = None
+        self._snap_stay_until = 0.0
+        self._snap_timer = QTimer(self)
+        self._snap_timer.timeout.connect(self._trigger_edge_snap)
+        self._schedule_next_snap()
 
         # Game loop
         fps = config.get("fps", 30)
@@ -91,6 +109,71 @@ class DesktopPet(QWidget):
             else:
                 self.win_mgr.disable_transparent()
 
+    # ── Name visibility ────────────────────────────────────
+    def _reset_name_timer(self):
+        dur = self.config.get("name_show_duration", 4.0)
+        self._name_hide_timer.start(int(dur * 1000))
+
+    def _hide_name(self):
+        self._name_visible = False
+        self.update()
+
+    def _show_name_temp(self):
+        self._name_visible = True
+        if self._name_hide_timer.isActive():
+            self._name_hide_timer.stop()
+        self._reset_name_timer()
+        self.update()
+
+    def enterEvent(self, event):
+        self._show_name_temp()
+
+    def leaveEvent(self, event):
+        self._reset_name_timer()
+
+    # ── Edge snap ──────────────────────────────────────────
+    def _schedule_next_snap(self):
+        if not self.config.get("edge_snap_enabled", True):
+            return
+        lo = self.config.get("edge_snap_min_interval", 20)
+        hi = self.config.get("edge_snap_max_interval", 90)
+        delay = random.randint(lo, hi)
+        self._snap_timer.start(delay * 1000)
+
+    def _trigger_edge_snap(self):
+        self._snap_timer.stop()
+        if self._dragging or self.engine.state == PetState.WALK:
+            self._schedule_next_snap()
+            return
+        if self.win_mgr and not self.win_mgr.transparent:
+            self._schedule_next_snap()
+            return
+
+        screen = QApplication.primaryScreen().availableGeometry()
+        dist = self.config.get("edge_snap_distance", 40)
+        cx, cy = self.x(), self.y()
+
+        # Find nearest edge
+        edges = {
+            "left": (cx, screen.top()),
+            "right": (screen.right() - PET_W, screen.top()),
+            "top": (screen.left(), cy),
+            "bottom": (screen.left(), screen.bottom() - PET_H),
+        }
+        # Pick nearest edge
+        nearest = min(edges, key=lambda e: abs(cx - edges[e][0]) + abs(cy - edges[e][1]))
+        tx, ty = edges[nearest]
+
+        self._snap_target = QPoint(tx, ty)
+        self._roam_target = QPoint(tx, ty)
+        self.engine.set_state(PetState.WALK)
+        self.engine.walk_target_x = tx
+        self.engine.walk_target_y = ty
+
+        stay_lo = self.config.get("edge_snap_stay_min", 5)
+        stay_hi = self.config.get("edge_snap_stay_max", 25)
+        self._snap_stay_until = time.time() + random.uniform(stay_lo, stay_hi)
+
     # ── Main tick ──────────────────────────────────────────
     def _tick(self):
         if self.win_mgr:
@@ -98,6 +181,14 @@ class DesktopPet(QWidget):
             self.win_mgr.check_hot_zone()
 
         self.engine.update_animation(self._dt)
+
+        # Edge snap: if snapped and time is up, release
+        if self._snap_target is not None and time.time() > self._snap_stay_until:
+            self._snap_target = None
+            self._roam_target = None
+            self.engine.set_state(PetState.IDLE)
+            self._schedule_next_snap()
+
         self._update_roam(self._dt)
         self.update()
 
@@ -112,7 +203,10 @@ class DesktopPet(QWidget):
             self._roam_target = None
             return
 
-        if self._roam_target is None:
+        # If headed to a snap target, use that
+        target = self._snap_target or self._roam_target
+
+        if target is None:
             self._idle_time += dt
             if self._idle_time > self._roam_idle_threshold:
                 screen = QApplication.primaryScreen().availableGeometry()
@@ -126,13 +220,18 @@ class DesktopPet(QWidget):
         else:
             self._idle_time = 0.0
             cx, cy = self.x(), self.y()
-            tx, ty = self._roam_target.x(), self._roam_target.y()
+            tx, ty = target.x(), target.y()
             dx, dy = tx - cx, ty - cy
             dist = (dx * dx + dy * dy) ** 0.5
             if dist < 4.0:
                 self.move(tx, ty)
-                self._roam_target = None
-                self.engine.set_state(PetState.IDLE)
+                if self._snap_target is not None:
+                    # Reached snap target, stay
+                    self._roam_target = None
+                    self.engine.set_state(PetState.IDLE)
+                else:
+                    self._roam_target = None
+                    self.engine.set_state(PetState.IDLE)
             else:
                 step = min(self._speed * dt, dist)
                 self.move(int(cx + dx / dist * step),
@@ -175,6 +274,7 @@ class DesktopPet(QWidget):
             if ok and name.strip():
                 self.engine.rename(name.strip())
                 self.config["pet_name"] = name.strip()
+                self._show_name_temp()
                 self._sync_tray()
                 save_config(self.config)
 
@@ -197,6 +297,7 @@ class DesktopPet(QWidget):
                 self.hide()
             else:
                 self.show()
+                self._show_name_temp()
                 if self.win_mgr:
                     self.win_mgr.set_topmost()
 
@@ -214,17 +315,26 @@ class DesktopPet(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
-        # Status bars (right side)
-        self._draw_status_bars(painter)
+        # Name label at top (in the 24px zone)
+        self.engine.render_name(painter, PET_W, self._name_visible)
 
-        self.engine.render(painter, PET_W, PET_W)
+        # Pet body below the name zone
+        painter.save()
+        painter.translate(0, NAME_ZONE_H)
+        self.engine.render_pet(painter, PET_W, PET_W)
+        painter.restore()
+
+        # Status bars (right side, offset below name zone)
+        painter.save()
+        painter.translate(0, NAME_ZONE_H)
+        self._draw_status_bars(painter)
+        painter.restore()
 
     def _draw_status_bars(self, painter: QPainter):
-        """Draw mood/hunger/thirst bars on the right edge."""
         bar_x = PET_W - 10
         bar_w = 6
-        bar_h_max = 60
-        bar_y = 30
+        bar_h_max = 56
+        bar_y = 14
 
         def _bar(value, color, y_off):
             h = int(bar_h_max * value / 100)
@@ -243,14 +353,15 @@ class DesktopPet(QWidget):
     # ── Mouse events ───────────────────────────────────────
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self._show_name_temp()
             if self.win_mgr and not self.win_mgr.transparent:
                 self._dragging = True
                 self._drag_offset = event.globalPosition().toPoint() - self.pos()
                 self.engine.set_state(PetState.CLICK, 1.5)
                 self._roam_target = None
+                self._snap_target = None
                 self.mood = min(100, self.mood + 5)
             else:
-                # Click-through mode: still react with animation
                 self.engine.set_state(PetState.CLICK, 1.0)
                 self.mood = min(100, self.mood + 3)
         elif event.button() == Qt.RightButton:
@@ -261,6 +372,7 @@ class DesktopPet(QWidget):
             new_pos = event.globalPosition().toPoint() - self._drag_offset
             self.move(new_pos)
             self._roam_target = None
+            self._snap_target = None
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._dragging:
@@ -310,13 +422,16 @@ class DesktopPet(QWidget):
             self.hunger = max(0, self.hunger - 35)
             self.mood = min(100, self.mood + 15)
             self.engine.set_state(PetState.SPECIAL, 1.5)
+            self._show_name_temp()
         elif action == drink:
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.engine.set_state(PetState.SPECIAL, 1.5)
+            self._show_name_temp()
         elif action == play:
             self.mood = min(100, self.mood + 25)
             self.engine.set_state(PetState.SPECIAL, 2.0)
+            self._show_name_temp()
         elif action == rename_action:
             self._handle_command(CMD_RENAME)
         elif action == hide_action:

@@ -17,6 +17,13 @@ DEFAULTS = {
     "pet_name": "小宠物",
     "auto_start": False,
     "fps": 30,
+    "edge_snap_enabled": True,
+    "edge_snap_distance": 40,
+    "edge_snap_min_interval": 20,
+    "edge_snap_max_interval": 90,
+    "edge_snap_stay_min": 5,
+    "edge_snap_stay_max": 25,
+    "name_show_duration": 4.0,
 }
 
 

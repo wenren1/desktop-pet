@@ -120,17 +120,38 @@ class PetEngine:
                 self.set_state(PetState.IDLE)
 
     # ── Render ────────────────────────────────────────────
-    def render(self, painter: QPainter, width: int, height: int):
-        """Draw current frame onto painter. Handles fallback automatically."""
+    def render_pet(self, painter: QPainter, width: int, height: int):
+        """Draw current pet frame. Does NOT draw name."""
         painter.setRenderHint(QPainter.Antialiasing)
-
         if self._fallback or not self._sprites_loaded:
             self._draw_fallback(painter, width, height)
         else:
             self._draw_sprite(painter, width, height)
 
-        # Pet name label
-        self._draw_name(painter, width)
+    def render_name(self, painter: QPainter, width: int, visible: bool = True):
+        """Draw pet name label above the pet area."""
+        if not self.pet_name or not visible:
+            return
+        painter.save()
+        font = QFont("Microsoft YaHei", 10)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor(255, 255, 255, 220), 1))
+        painter.setBrush(QBrush(QColor(0, 0, 0, 140)))
+        fm = painter.fontMetrics()
+        text_w = fm.horizontalAdvance(self.pet_name) + 12
+        text_h = fm.height() + 4
+        tx = (width - text_w) // 2
+        ty = 2
+        painter.drawRoundedRect(tx, ty, text_w, text_h, 6, 6)
+        painter.setPen(QPen(Qt.white))
+        painter.drawText(tx, ty, text_w, text_h, Qt.AlignCenter, self.pet_name)
+        painter.restore()
+
+    def render(self, painter: QPainter, width: int, height: int):
+        """Legacy: draw pet + name together."""
+        self.render_pet(painter, width, height)
+        self.render_name(painter, width, True)
 
     def _draw_sprite(self, painter: QPainter, w: int, h: int):
         sheets = self._sheet_cache.get(self.skin_name, {})
@@ -201,20 +222,3 @@ class PetEngine:
         painter.drawLine(cx + int(8 * scale), bt + int(36 * scale),
                          cx + int(10 * scale), cy + int(44 * scale))
 
-    # ── Name label ────────────────────────────────────────
-    def _draw_name(self, painter: QPainter, w: int):
-        if not self.pet_name:
-            return
-        font = QFont("Microsoft YaHei", 10)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QPen(QColor(255, 255, 255, 220), 1))
-        painter.setBrush(QBrush(QColor(0, 0, 0, 140)))
-        fm = painter.fontMetrics()
-        text_w = fm.horizontalAdvance(self.pet_name) + 12
-        text_h = fm.height() + 4
-        tx = (w - text_w) // 2
-        ty = 2
-        painter.drawRoundedRect(QRect(tx, ty, text_w, text_h), 6, 6)
-        painter.setPen(QPen(Qt.white))
-        painter.drawText(QRect(tx, ty, text_w, text_h), Qt.AlignCenter, self.pet_name)
