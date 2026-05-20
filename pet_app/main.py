@@ -12,7 +12,7 @@ import queue
 from PySide6.QtWidgets import (QApplication, QWidget, QMenu,
                                 QInputDialog)
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect
-from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush
+from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush, QFontMetrics
 
 from pet_engine import PetEngine, PetState
 from window_manager import WindowManager
@@ -145,35 +145,52 @@ class CallbackWidget(QWidget):
 
 
 class RecoveryPopup(QWidget):
-    """Floating emoji + value that appears above the pet briefly."""
+    """Floating emoji + value above the pet — auto-sizes to content."""
 
     def __init__(self, parent, emoji: str, text: str):
         super().__init__()
         self._parent = parent
         self._opacity = 1.0
         self._life = 0.0
+        self._emoji = emoji
+        self._text = text
+        self._wm = None
+
+        # Measure text for auto-width
+        fm = QFontMetrics(QFont("Microsoft YaHei", 9))
+        tw = fm.horizontalAdvance(text) + 32  # 24 for emoji + padding
+        w = max(60, min(160, tw))
+        h = 30
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setFixedSize(72, 36)
+        self.setFixedSize(w, h)
 
+        # Position above pet head
         pp = parent.pos()
         pw = parent.width()
-        self.move(pp.x() + pw // 2 - 36, pp.y() - 40)
-
-        self._emoji = emoji
-        self._text = text
-
-        self._wm = WindowManager(int(self.winId()))
-        self._wm.set_topmost()
-        self._wm.disable_transparent()
+        px = pp.x() + pw // 2 - w // 2
+        py = pp.y() - h - 6
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if py < screen.top():
+            py = pp.y() + parent.height() + 6
+        px = max(screen.left() + 4, min(screen.right() - w - 4, px))
+        self.move(px, py)
 
         self._fade_timer = QTimer(self)
         self._fade_timer.timeout.connect(self._tick)
         self._fade_timer.start(50)
 
         self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
 
     def _tick(self):
         self._life += 0.05
@@ -195,17 +212,17 @@ class RecoveryPopup(QWidget):
         # Background pill
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 160))
-        p.drawRoundedRect(QRect(0, 0, w, h), 14, 14)
+        p.drawRoundedRect(QRect(0, 0, w, h), 12, 12)
 
         # Emoji
-        p.setFont(QFont("Segoe UI Emoji", 16))
+        p.setFont(QFont("Segoe UI Emoji", 14))
         p.setPen(Qt.white)
-        p.drawText(QRect(6, 0, 24, h), Qt.AlignCenter, self._emoji)
+        p.drawText(QRect(4, 0, 22, h), Qt.AlignCenter, self._emoji)
 
         # Text
         p.setFont(QFont("Microsoft YaHei", 9))
         p.setPen(QColor(255, 255, 255))
-        p.drawText(QRect(28, 0, 40, h), Qt.AlignLeft | Qt.AlignVCenter, self._text)
+        p.drawText(QRect(26, 0, w - 30, h), Qt.AlignLeft | Qt.AlignVCenter, self._text)
 
         p.end()
 
