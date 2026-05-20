@@ -440,7 +440,7 @@ class DesktopPet(QWidget):
         self._status_auto_timer.setSingleShot(True)
         self._status_auto_timer.timeout.connect(self._hide_status_panel)
 
-        self._recovery_popup = None
+        self._popups = []
         self._passive_last = {}
 
         self._dragging = False
@@ -759,9 +759,10 @@ class DesktopPet(QWidget):
         QTimer.singleShot(delay_ms, lambda: self._do_show_recovery(emoji, text))
 
     def _do_show_recovery(self, emoji: str, text: str):
-        self._recovery_popup = RecoveryPopup(self, emoji, text)
-        QTimer.singleShot(1700, self._recovery_popup.cleanup)
-        QTimer.singleShot(2000, lambda: setattr(self, '_recovery_popup', None))
+        # Clean up dead popups
+        self._popups = [p for p in self._popups if p.isVisible()]
+        popup = RecoveryPopup(self, emoji, text)
+        self._popups.append(popup)
 
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
