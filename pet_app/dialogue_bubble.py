@@ -125,6 +125,7 @@ class ChatCard(QWidget):
         avatar_colors = {
             "default": QColor(120, 180, 220), "cat": QColor(255, 160, 60),
             "ghost": QColor(200, 200, 230), "pig": QColor(255, 160, 180),
+            "dog": QColor(245, 166, 35), "sunflower": QColor(255, 215, 0),
         }
         av_color = avatar_colors.get(self._skin, QColor(180, 180, 180))
         p.setBrush(av_color)
@@ -132,7 +133,7 @@ class ChatCard(QWidget):
         p.drawEllipse(QPoint(avatar_x + avatar_r, avatar_y + avatar_r), avatar_r, avatar_r)
 
         # Avatar icon
-        av_icons = {"default": "🙂", "cat": "🐱", "ghost": "👻", "pig": "🐷"}
+        av_icons = {"default": "🙂", "cat": "🐱", "ghost": "👻", "pig": "🐷", "dog": "🐶", "sunflower": "🌻"}
         icon_font = QFont("Segoe UI Emoji", 12)
         p.setFont(icon_font)
         p.setPen(Qt.white)

@@ -178,6 +178,9 @@ class DesktopPet(QWidget):
         self._idle_time = 0.0
         self._roam_idle_threshold = 6.0
         self._speed = 60.0
+        self._roam_start = None
+        self._roam_elapsed = 0.0
+        self._roam_total_time = 0.0
 
         self._name_visible = True
         self._name_hide_timer = QTimer(self)
@@ -337,14 +340,20 @@ class DesktopPet(QWidget):
         self.update()
 
     # ── Auto-roam ──────────────────────────────────────────
+    @staticmethod
+    def _ease_in_out_quad(t: float) -> float:
+        return t * t * (3 - 2 * t)
+
     def _update_roam(self, dt):
         if self.engine.state not in (PetState.IDLE, PetState.WALK):
             self._idle_time = 0.0
             self._roam_target = None
+            self._roam_start = None
             return
 
         if self._dragging:
             self._roam_target = None
+            self._roam_start = None
             return
 
         target = self._snap_target or self._roam_target
@@ -357,6 +366,11 @@ class DesktopPet(QWidget):
                 tx = random.randint(m, screen.width() - PET_W - m)
                 ty = random.randint(m, screen.height() - PET_H - m)
                 self._roam_target = QPoint(tx, ty)
+                self._roam_start = QPoint(self.x(), self.y())
+                dx = tx - self._roam_start.x()
+                dy = ty - self._roam_start.y()
+                self._roam_elapsed = 0.0
+                self._roam_total_time = max(0.5, (dx * dx + dy * dy) ** 0.5 / self._speed)
                 self.engine.set_state(PetState.WALK)
                 self.engine.walk_target_x = tx
                 self.engine.walk_target_y = ty
@@ -366,8 +380,10 @@ class DesktopPet(QWidget):
             tx, ty = target.x(), target.y()
             dx, dy = tx - cx, ty - cy
             dist = (dx * dx + dy * dy) ** 0.5
+
             if dist < 4.0:
                 self.move(tx, ty)
+                self._roam_start = None
                 if self._snap_target is not None:
                     self._roam_target = None
                     self.engine.set_state(PetState.IDLE)
@@ -375,9 +391,20 @@ class DesktopPet(QWidget):
                     self._roam_target = None
                     self.engine.set_state(PetState.IDLE)
             else:
-                step = min(self._speed * dt, dist)
-                self.move(int(cx + dx / dist * step),
-                          int(cy + dy / dist * step))
+                # Eased movement
+                if self._roam_start is None:
+                    self._roam_start = QPoint(cx, cy)
+                    self._roam_elapsed = 0.0
+                    self._roam_total_time = max(0.3, dist / self._speed)
+
+                self._roam_elapsed += dt
+                raw_t = min(1.0, self._roam_elapsed / self._roam_total_time)
+                t = self._ease_in_out_quad(raw_t)
+
+                start = self._roam_start
+                nx = int(start.x() + (tx - start.x()) * t)
+                ny = int(start.y() + (ty - start.y()) * t)
+                self.move(nx, ny)
 
     # ── Status decay ───────────────────────────────────────
     def _decay_status(self):
@@ -634,7 +661,7 @@ class DesktopPet(QWidget):
 
         skin_menu = menu.addMenu("切换皮肤")
         current_skin = self.engine.skin_name
-        for sk in ("cat", "ghost", "pig", "default"):
+        for sk in ("cat", "dog", "sunflower", "ghost", "pig", "default"):
             label = f"{sk}"
             if sk == current_skin:
                 label += " ✓"
@@ -697,7 +724,7 @@ class DesktopPet(QWidget):
             QTimer.singleShot(100, lambda: self._handle_command(CMD_SHOW_HIDE))
         elif action == exit_action:
             self._handle_command(CMD_EXIT)
-        elif action and action.text().rstrip(" ✓") in ("cat", "ghost", "pig", "default"):
+        elif action and action.text().rstrip(" ✓") in ("cat", "dog", "sunflower", "ghost", "pig", "default"):
             skin = action.text().rstrip(" ✓")
             self._handle_command((CMD_SWITCH_SKIN, skin))
         else:

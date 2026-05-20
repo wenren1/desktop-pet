@@ -89,6 +89,8 @@ class TrayManager:
             pystray.MenuItem("改名", _rename),
             pystray.MenuItem("切换皮肤", pystray.Menu(
                 pystray.MenuItem("小猫", _switch_skin("cat")),
+                pystray.MenuItem("小狗", _switch_skin("dog")),
+                pystray.MenuItem("向日葵", _switch_skin("sunflower")),
                 pystray.MenuItem("幽灵", _switch_skin("ghost")),
                 pystray.MenuItem("小猪", _switch_skin("pig")),
                 pystray.MenuItem("人形", _switch_skin("default")),

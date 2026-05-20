@@ -8,6 +8,7 @@ geometric fallback using QPainter primitives.
 import os
 import math
 import time
+import random
 
 from PySide6.QtGui import QImage, QPainter, QColor, QPen, QBrush, QFont
 from PySide6.QtCore import Qt, QPoint, QRect
@@ -22,7 +23,7 @@ STATE_SHEET = {"idle": "idle.png", "walk": "walk.png",
                "click": "click.png", "special": "special.png"}
 
 # Frame counts per state (standard layout)
-FRAME_COUNTS = {"idle": 4, "walk": 4, "click": 2, "special": 2}
+FRAME_COUNTS = {"idle": 8, "walk": 6, "click": 4, "special": 4}
 
 
 class PetState:
@@ -51,6 +52,21 @@ class PetEngine:
         # Click / special effect timers
         self.state_timer = 0.0
         self.state_duration = 0.0
+
+        # Breathing oscillation
+        self._breath_timer = 0.0
+
+        # Random blink
+        self._blink = False
+        self._blink_timer = 0.0
+        self._blink_interval = random.uniform(3.0, 8.0)
+        self._blink_duration = 0.12
+
+        # State transition cross-fade
+        self._prev_state = None
+        self._transition_timer = 0.0
+        self._transition_duration = 0.2
+        self._transition_alpha = 0.0
 
         # Sprite cache: {skin_name: {state: QImage}}
         self._sheet_cache = {}
@@ -100,15 +116,57 @@ class PetEngine:
     def set_state(self, state: str, duration: float = 0.0):
         if self.state == state:
             return
+        self._prev_state = self.state
         self.state = state
         self.frame = 0
         self.frame_timer = 0.0
         self.state_duration = duration
         self.state_timer = time.time() if duration > 0 else 0.0
+        self._transition_timer = 0.0
+
+    # ── Animation update ──────────────────────────────────
+    def _ease_in_out_quad(self, t: float) -> float:
+        return t * t * (3 - 2 * t) if t < 1.0 else 1.0
+
+    @property
+    def breathing_scale(self) -> float:
+        """Sinusoidal scale oscillation for idle breathing effect."""
+        if self.state != PetState.IDLE:
+            return 1.0
+        return 0.99 + 0.03 * math.sin(self._breath_timer * 2.5)
+
+    @property
+    def blink_visible(self) -> bool:
+        """Whether eyes should appear closed this frame."""
+        return self._blink and self.state == PetState.IDLE
+
+    @property
+    def transition_alpha(self) -> float:
+        """Cross-fade alpha: 0=current state, 1=previous state (fading out)."""
+        if self._prev_state is None:
+            return 0.0
+        return max(0.0, 1.0 - self._transition_timer / self._transition_duration)
 
     def update_animation(self, dt: float):
-        """Advance animation by dt seconds."""
+        """Advance animation by dt seconds. Handles frames, breathing, blink, transition."""
         self.frame_timer += dt
+        self._breath_timer += dt
+        self._transition_timer += dt
+
+        # Blink logic
+        if self.state == PetState.IDLE:
+            self._blink_timer += dt
+            if self._blink and self._blink_timer >= self._blink_duration:
+                self._blink = False
+                self._blink_timer = 0.0
+                self._blink_interval = random.uniform(2.5, 7.0)
+            elif not self._blink and self._blink_timer >= self._blink_interval:
+                self._blink = True
+                self._blink_timer = 0.0
+        else:
+            self._blink = False
+            self._blink_timer = 0.0
+
         if self.frame_timer >= self.frame_interval:
             self.frame_timer -= self.frame_interval
             max_frames = FRAME_COUNTS.get(self.state, 4)
@@ -121,12 +179,60 @@ class PetEngine:
 
     # ── Render ────────────────────────────────────────────
     def render_pet(self, painter: QPainter, width: int, height: int):
-        """Draw current pet frame. Does NOT draw name."""
+        """Draw current pet frame with breathing + transition effects."""
         painter.setRenderHint(QPainter.Antialiasing)
+
+        scale = self.breathing_scale
+        bw = int(width * scale)
+        bh = int(height * scale)
+        bx = (width - bw) // 2
+        by = (height - bh) // 2
+
+        alpha = self.transition_alpha
+
+        # Cross-fade: draw previous state fading out
+        if alpha > 0.01 and self._prev_state is not None:
+            painter.save()
+            painter.setOpacity(alpha)
+            painter.translate(bx, by)
+            self._draw_sprite_state(painter, bw, bh, self._prev_state)
+            painter.restore()
+
+        # Draw current state
+        painter.save()
+        if alpha > 0.01 and self._prev_state is not None:
+            painter.setOpacity(1.0 - alpha * 0.3)
+        painter.translate(bx, by)
         if self._fallback or not self._sprites_loaded:
-            self._draw_fallback(painter, width, height)
+            self._draw_fallback(painter, bw, bh)
         else:
-            self._draw_sprite(painter, width, height)
+            self._draw_sprite(painter, bw, bh)
+        painter.restore()
+
+        # Blink overlay (closed eyes line drawn on top)
+        if self.blink_visible and not self._fallback and self._sprites_loaded:
+            painter.save()
+            painter.translate(bx, by)
+            painter.setPen(QPen(QColor(40, 40, 40, 180), 2.5))
+            painter.setBrush(Qt.NoBrush)
+            mx = bw // 2
+            painter.drawLine(mx - 10, height // 2 - 25, mx - 3, height // 2 - 25)
+            painter.drawLine(mx + 3, height // 2 - 25, mx + 10, height // 2 - 25)
+            painter.restore()
+
+    def _draw_sprite_state(self, painter: QPainter, w: int, h: int, state: str):
+        """Draw a specific state's current frame (for transition cross-fade)."""
+        sheets = self._sheet_cache.get(self.skin_name, {})
+        sheet = sheets.get(state)
+        if sheet is None:
+            return
+        total_frames = FRAME_COUNTS.get(state, 1)
+        src_w = sheet.width() // total_frames
+        src_h = sheet.height()
+        src_x = (self.frame % total_frames) * src_w
+        target = QRect(0, 0, w, h)
+        source = QRect(src_x, 0, src_w, src_h)
+        painter.drawImage(target, sheet, source)
 
     def render_name(self, painter: QPainter, width: int, visible: bool = True):
         """Draw pet name label above the pet area."""
