@@ -444,6 +444,7 @@ class DesktopPet(QWidget):
         self._passive_last = {}
         self._click_streak = 0
         self._last_click_time = 0.0
+        self._petting_used_today = False
         self._consecutive_days = config.get("consecutive_days", 0)
         self._prev_bond_stage = self._bond_stage
 
@@ -807,6 +808,12 @@ class DesktopPet(QWidget):
         popup = RecoveryPopup(self, emoji, text)
         self._popups.append(popup)
 
+        # Reset daily petting flag
+        today = time.strftime("%Y-%m-%d")
+        if getattr(self, '_petting_date', '') != today:
+            self._petting_date = today
+            self._petting_used_today = False
+
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
         """Show a random dialogue line for the current skin + trigger.
@@ -1100,10 +1107,11 @@ class DesktopPet(QWidget):
             else:
                 self._click_streak = 1
             self._last_click_time = now
-            if self._click_streak >= 3:
+            if self._click_streak >= 3 and not self._petting_used_today:
                 self.bond = min(100, self.bond + 3)
                 self.mood = min(100, self.mood + 8)
                 self._notify_recovery("💕", "摸摸头 +3", 0)
+                self._petting_used_today = True
                 self._click_streak = 0
 
             if self.win_mgr and not self.win_mgr.transparent:
