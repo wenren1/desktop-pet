@@ -639,6 +639,33 @@ class DesktopPet(QWidget):
     def _ease_in_out_quad(t: float) -> float:
         return t * t * (3 - 2 * t)
 
+    # ── Behavior modifiers ──────────────────────────────────
+    @property
+    def _effective_speed(self):
+        """Base speed adjusted by stats."""
+        s = 60.0
+        if 100 - self.hunger < 25:
+            s *= 0.6
+        if 100 - self.hunger < 10:
+            s *= 0.5
+        if self.energy < 25:
+            s *= 0.7
+        if self.mood > 80 and 100 - self.hunger > 50:
+            s *= 1.3
+        return s
+
+    @property
+    def _bond_stage(self) -> str:
+        if self.bond >= 100:
+            return "灵魂伴侣"
+        elif self.bond >= 75:
+            return "挚爱"
+        elif self.bond >= 50:
+            return "密友"
+        elif self.bond >= 25:
+            return "朋友"
+        return "初识"
+
     def _update_roam(self, dt):
         if self.engine.state not in (PetState.IDLE, PetState.WALK):
             self._idle_time = 0.0
@@ -651,6 +678,11 @@ class DesktopPet(QWidget):
             self._roam_start = None
             return
 
+        # Don't roam when starving
+        if 100 - self.hunger < 10:
+            return
+
+        speed = self._effective_speed
         target = self._snap_target or self._roam_target
 
         if target is None:
@@ -665,7 +697,7 @@ class DesktopPet(QWidget):
                 dx = tx - self._roam_start.x()
                 dy = ty - self._roam_start.y()
                 self._roam_elapsed = 0.0
-                self._roam_total_time = max(0.5, (dx * dx + dy * dy) ** 0.5 / self._speed)
+                self._roam_total_time = max(0.5, (dx * dx + dy * dy) ** 0.5 / speed)
                 self.engine.set_state(PetState.WALK)
                 self.engine.walk_target_x = tx
                 self.engine.walk_target_y = ty
@@ -690,7 +722,7 @@ class DesktopPet(QWidget):
                 if self._roam_start is None:
                     self._roam_start = QPoint(cx, cy)
                     self._roam_elapsed = 0.0
-                    self._roam_total_time = max(0.3, dist / self._speed)
+                    self._roam_total_time = max(0.3, dist / speed)
 
                 self._roam_elapsed += dt
                 raw_t = min(1.0, self._roam_elapsed / self._roam_total_time)
@@ -732,7 +764,7 @@ class DesktopPet(QWidget):
 
         tip = (f"{self.engine.pet_name}\n"
                f"🍔饱腹:{100-self.hunger}% 💧饮水:{100-self.thirst}%\n"
-               f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond}")
+               f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond} ({self._bond_stage})")
         if in_snap:
             remaining = max(0, int(self._snap_stay_until - time.time()))
             tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
@@ -878,15 +910,18 @@ class DesktopPet(QWidget):
                 self._say("late_night")
 
         # Remind rest after 30 min no interaction
-        if elapsed > 1800 and random.random() < 0.0006:
+        if elapsed > 1800 and random.random() < 0.0006 * mood_mult:
             self._say("remind_rest")
 
         # Long idle after 10 min
-        if elapsed > 600 and random.random() < 0.0004:
+        if elapsed > 600 and random.random() < 0.0004 * mood_mult:
             self._say("long_idle")
 
+        # Dialogue probability boost when low mood
+        mood_mult = 3.0 if self.mood < 30 else 1.0
+
         # Low mood
-        if self.mood < 40 and random.random() < 0.0005:
+        if self.mood < 40 and random.random() < 0.0005 * mood_mult:
             self._say("idle_low_mood")
 
         # Status-based triggers (fire once per threshold crossing, reset after feeding)
