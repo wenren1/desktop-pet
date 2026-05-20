@@ -759,8 +759,15 @@ class DesktopPet(QWidget):
         QTimer.singleShot(delay_ms, lambda: self._do_show_recovery(emoji, text))
 
     def _do_show_recovery(self, emoji: str, text: str):
-        # Clean up dead popups
-        self._popups = [p for p in self._popups if p.isVisible()]
+        # Clean up dead popups safely
+        alive = []
+        for p in self._popups:
+            try:
+                if p.isVisible():
+                    alive.append(p)
+            except RuntimeError:
+                pass
+        self._popups = alive
         popup = RecoveryPopup(self, emoji, text)
         self._popups.append(popup)
 
