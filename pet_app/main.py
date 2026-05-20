@@ -150,7 +150,7 @@ class RecoveryPopup(QWidget):
     def __init__(self, parent, emoji: str, text: str):
         super().__init__()
         self._parent = parent
-        self._opacity = 1.0
+        self._opacity = 0.0
         self._life = 0.0
         self._emoji = emoji
         self._text = text
@@ -194,13 +194,17 @@ class RecoveryPopup(QWidget):
 
     def _tick(self):
         self._life += 0.05
-        if self._life > 0.3:
-            self._opacity -= 0.07
-            if self._opacity <= 0:
-                self._fade_timer.stop()
-                self.hide()
-                self.deleteLater()
-                return
+        if self._life < 0.25:
+            self._opacity = min(1.0, self._life / 0.25)
+        elif self._life < 0.9:
+            self._opacity = 1.0
+        else:
+            self._opacity = max(0.0, 1.0 - (self._life - 0.9) / 0.6)
+        if self._life > 1.6:
+            self._fade_timer.stop()
+            self.hide()
+            self.deleteLater()
+            return
         self.update()
 
     def paintEvent(self, event):
@@ -740,7 +744,7 @@ class DesktopPet(QWidget):
         self.energy = min(100, self.energy + 20)
         self.mood = min(100, self.mood + 5)
         self._notify_recovery("⚡", "精力 +20", 0)
-        self._notify_recovery("😊", "心情 +5", 1200)
+        self._notify_recovery("😊", "心情 +5", 1800)
         self._say("greeting")
 
     def _notify_passive(self, emoji: str, text: str, key: str):
@@ -756,8 +760,8 @@ class DesktopPet(QWidget):
 
     def _do_show_recovery(self, emoji: str, text: str):
         self._recovery_popup = RecoveryPopup(self, emoji, text)
-        QTimer.singleShot(1200, self._recovery_popup.cleanup)
-        QTimer.singleShot(1500, lambda: setattr(self, '_recovery_popup', None))
+        QTimer.singleShot(1700, self._recovery_popup.cleanup)
+        QTimer.singleShot(2000, lambda: setattr(self, '_recovery_popup', None))
 
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
@@ -842,8 +846,8 @@ class DesktopPet(QWidget):
                 self.bond = min(100, self.bond + 5)
                 self.energy = min(100, self.energy + 10)
                 self._notify_recovery("😊", "心情 +10", 0)
-                self._notify_recovery("⚡", "精力 +10", 1200)
-                self._notify_recovery("💕", "亲密 +5", 2400)
+                self._notify_recovery("⚡", "精力 +10", 1800)
+                self._notify_recovery("💕", "亲密 +5", 3600)
                 self.config["last_online_date"] = today
                 save_config(self.config)
             self._say("greeting")
@@ -1119,8 +1123,8 @@ class DesktopPet(QWidget):
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 3)
             self._notify_recovery("🍔", "饱腹 +35%", 0)
-            self._notify_recovery("😊", "心情 +15", 1200)
-            self._notify_recovery("💕", "亲密 +3", 2400)
+            self._notify_recovery("😊", "心情 +15", 1800)
+            self._notify_recovery("💕", "亲密 +3", 3600)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -1129,8 +1133,8 @@ class DesktopPet(QWidget):
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 2)
             self._notify_recovery("💧", "饮水 +35%", 0)
-            self._notify_recovery("😊", "心情 +15", 1200)
-            self._notify_recovery("💕", "亲密 +2", 2400)
+            self._notify_recovery("😊", "心情 +15", 1800)
+            self._notify_recovery("💕", "亲密 +2", 3600)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -1139,7 +1143,7 @@ class DesktopPet(QWidget):
             self.energy = max(0, self.energy - 15)
             self.bond = min(100, self.bond + 5)
             self._notify_recovery("😊", "心情 +25", 0)
-            self._notify_recovery("💕", "亲密 +5", 1200)
+            self._notify_recovery("💕", "亲密 +5", 1800)
             self.engine.set_state(PetState.SPECIAL, 2.0)
             self._show_name_temp()
             self._say("feeding")
