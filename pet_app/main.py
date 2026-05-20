@@ -26,6 +26,7 @@ from dialogue_data import DIALOGUES
 from dialogue_bubble import show_dialogue, cleanup_dialogue
 
 PET_W, PET_H = 128, 170
+DIALOGUE_COOLDOWN = 3.0
 NAME_ZONE_H = 24
 SNAP_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180]
 SNAP_MAX_MINUTES = 180
@@ -147,6 +148,13 @@ class DesktopPet(QWidget):
         self._last_interaction = time.time()
         self._last_dialogue = 0.0
         self._greeted = False
+        self._recent_lines = []
+        self._recent_max = 8
+        self._multi_turn_queue = []
+        self._multi_turn_timer = QTimer(self)
+        self._multi_turn_timer.setSingleShot(True)
+        self._multi_turn_timer.timeout.connect(self._next_multi_turn)
+        self._status_alerted = {"hungry": False, "thirsty": False, "low_mood": False}
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -419,10 +427,12 @@ class DesktopPet(QWidget):
         self.setToolTip(tip)
 
     # ── Dialogue system ────────────────────────────────────
-    def _say(self, trigger: str):
-        """Show a random dialogue line for the current skin + trigger."""
+    def _say(self, trigger: str, multi_turn: bool = True):
+        """Show a random dialogue line for the current skin + trigger.
+        Uses memory to avoid repeating recent lines.
+        Supports multi-turn: some triggers queue a 2nd/3rd line."""
         now = time.time()
-        if now - self._last_dialogue < 3.0:
+        if now - self._last_dialogue < DIALOGUE_COOLDOWN:
             return
         skin = self.engine.skin_name
         skin_key = skin if skin in DIALOGUES else "default"
@@ -431,18 +441,48 @@ class DesktopPet(QWidget):
             entries = [e for e in DIALOGUES.get("default", []) if e["trigger"] == trigger]
         if not entries:
             return
-        lines = entries[0]["lines"]
-        text = random.choice(lines)
+        available = [l for l in entries[0]["lines"] if l not in self._recent_lines]
+        if not available:
+            available = entries[0]["lines"]
+        text = random.choice(available)
+        self._recent_lines.append(text)
+        if len(self._recent_lines) > self._recent_max:
+            self._recent_lines.pop(0)
         self._last_dialogue = now
-        # Clean old dialogue
         if self._dialogue is not None:
             cleanup_dialogue(self._dialogue)
             self._dialogue = None
-        self._dialogue = show_dialogue(self, self.engine.pet_name, text, skin_key)
+        self._dialogue = show_dialogue(self, self.engine.pet_name, text, skin_key, trigger)
         self._last_interaction = now
 
+        # Multi-turn: some triggers get follow-up lines
+        if multi_turn and trigger in ("late_night", "idle_low_mood", "callback", "morning", "low_mood_specific"):
+            follow_text = self._pick_followup(skin_key, trigger, text)
+            if follow_text:
+                self._multi_turn_queue = [(trigger, follow_text, False)]
+                self._multi_turn_timer.start(1800)
+
+    def _next_multi_turn(self):
+        if self._multi_turn_queue:
+            trigger, text, _ = self._multi_turn_queue.pop(0)
+            if self._dialogue is not None:
+                cleanup_dialogue(self._dialogue)
+                self._dialogue = None
+            self._dialogue = show_dialogue(self, self.engine.pet_name, text,
+                                           self.engine.skin_name, trigger)
+            self._last_interaction = time.time()
+
+    def _pick_followup(self, skin_key: str, trigger: str, used_line: str):
+        entries = [e for e in DIALOGUES.get(skin_key, []) if e["trigger"] == trigger]
+        if not entries:
+            return None
+        candidates = [l for l in entries[0]["lines"] if l != used_line and l not in self._recent_lines]
+        if not candidates:
+            candidates = [l for l in entries[0]["lines"] if l != used_line]
+        return random.choice(candidates) if candidates else None
+
     def _dialogue_check(self):
-        """Periodic check for time-based dialogue triggers."""
+        """Periodic check for time-based and status-based dialogue triggers."""
         now = time.time()
         hour = time.localtime().tm_hour
         elapsed = now - self._last_interaction
@@ -453,7 +493,18 @@ class DesktopPet(QWidget):
             self._say("greeting")
             return
 
-        # Late night check (every 5 min between 23:00-05:00)
+        # Time-of-day triggers (fire once per window)
+        if 6 <= hour <= 9:
+            if random.random() < 0.0002:
+                self._say("morning")
+        elif 11 <= hour <= 13:
+            if random.random() < 0.0002:
+                self._say("noon")
+        elif 18 <= hour <= 20:
+            if random.random() < 0.0002:
+                self._say("evening")
+
+        # Late night check
         if hour >= 23 or hour <= 5:
             if random.random() < 0.0003:
                 self._say("late_night")
@@ -469,6 +520,25 @@ class DesktopPet(QWidget):
         # Low mood
         if self.mood < 40 and random.random() < 0.0005:
             self._say("idle_low_mood")
+
+        # Status-based triggers (fire once per threshold crossing, reset after feeding)
+        if self.hunger > 70 and not self._status_alerted["hungry"]:
+            self._status_alerted["hungry"] = True
+            self._say("hungry")
+        elif self.hunger <= 30:
+            self._status_alerted["hungry"] = False
+
+        if self.thirst > 70 and not self._status_alerted["thirsty"]:
+            self._status_alerted["thirsty"] = True
+            self._say("thirsty")
+        elif self.thirst <= 30:
+            self._status_alerted["thirsty"] = False
+
+        if self.mood < 20 and not self._status_alerted["low_mood"]:
+            self._status_alerted["low_mood"] = True
+            self._say("low_mood_specific")
+        elif self.mood >= 40:
+            self._status_alerted["low_mood"] = False
 
     # ── Tray commands ──────────────────────────────────────
     def _poll_commands(self):

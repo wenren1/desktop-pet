@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "skills": {
+    "frontend-design": {
+      "name": "Frontend Design",
+      "zip_url": "https://lightmake.site/api/v1/download?slug=frontend-design",
+      "source": "community",
+      "version": "1.0.0",
+      "installedAt": "2026-05-20T06:58:56Z"
+    },
+    "design": {
+      "name": "Design",
+      "zip_url": "https://lightmake.site/api/v1/download?slug=design",
+      "source": "community",
+      "version": "1.0.0",
+      "installedAt": "2026-05-20T07:04:01Z"
+    }
+  }
+}

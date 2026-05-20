@@ -1,21 +1,28 @@
 """
-dialogue_bubble.py -- Two dialogue display styles for the desktop pet.
+dialogue_bubble.py — Six dialogue display styles for the desktop pet.
 - ChatCard: WeChat-like chat card with typewriter effect.
 - ComicPanel: Manga-style comic panel with action cues.
-Both appear near the pet, auto-dismiss, and are randomly selected.
+- ThoughtBubble: Cloud-shaped thinking bubble for idle musings.
+- ShoutBubble: Jagged excitement bubble with shake.
+- WhisperBubble: Small translucent bubble for shy/quiet lines.
+- StatusPopup: Compact info card for status reports.
 MIT License.
 """
 import random
-import time
+import math
 
 from PySide6.QtWidgets import QWidget
-from PySide6.QtCore import Qt, QTimer, QPoint, QRect
-from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF
+from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush, QPainterPath, QFontMetrics
 
 from window_manager import WindowManager
 
 STYLE_CHAT = "chat"
 STYLE_COMIC = "comic"
+STYLE_THOUGHT = "thought"
+STYLE_SHOUT = "shout"
+STYLE_WHISPER = "whisper"
+STYLE_STATUS = "status"
 
 CARD_W, CARD_H = 180, 80
 CHAR_INTERVAL = 60  # ms per character for typewriter
@@ -316,13 +323,460 @@ class ComicPanel(QWidget):
         self.deleteLater()
 
 
-def show_dialogue(parent, pet_name: str, text: str, skin: str) -> QWidget:
-    """Pick a random style and show the dialogue bubble. Returns the widget."""
-    style = random.choice([STYLE_CHAT, STYLE_COMIC])
-    if style == STYLE_CHAT:
-        return ChatCard(parent, pet_name, text, skin)
-    else:
-        return ComicPanel(parent, pet_name, text, skin)
+# ═════════════════════════════════════════════════════════════
+# ThoughtBubble — cloud-shaped thinking bubble for idle musings
+# ═════════════════════════════════════════════════════════════
+class ThoughtBubble(QWidget):
+    def __init__(self, parent, pet_name: str, text: str, skin: str):
+        super().__init__()
+        self._parent = parent
+        self._text = text
+        self._opacity = 1.0
+        self._life = 0.0
+        self._duration = max(3.0, len(text) * 0.1 + 2.0)
+        self._wm = None
+        self._cloud_offset = 0.0
+
+        pw, ph = 170, 70
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(pw, ph)
+
+        self._position_card(pw, ph)
+
+        self._fade_timer = QTimer(self)
+        self._fade_timer.timeout.connect(self._tick)
+        self._fade_timer.start(50)
+
+        self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
+
+    def _position_card(self, w, h):
+        pp = self._parent.pos()
+        pw = self._parent.width()
+        ph = self._parent.height()
+        x = pp.x() - w - 6
+        y = pp.y() - h - 4
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if x < screen.left():
+            x = pp.x() + pw + 6
+        if y < screen.top():
+            y = pp.y() + ph + 4
+        self.move(x, y)
+
+    def _tick(self):
+        self._life += 0.05
+        self._cloud_offset = math.sin(self._life * 3.0) * 2.0
+        if self._life > self._duration:
+            self._opacity -= 0.05
+            if self._opacity <= 0:
+                self._fade_timer.stop()
+                self.hide()
+                self.deleteLater()
+                return
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity)
+        w, h = self.width(), self.height()
+
+        # Cloud shape using overlapping ellipses
+        p.setPen(QPen(QColor(200, 200, 220, 180), 1.5, Qt.DashLine))
+        p.setBrush(QColor(255, 255, 255, 200))
+        cloud_path = QPainterPath()
+        # Bottom flat-ish, top bumpy
+        cloud_path.moveTo(10, h - 14)
+        cloud_path.lineTo(10, 30)
+        cloud_path.cubicTo(8, 18, 22, 8, 36, 12)
+        cloud_path.cubicTo(40, 2, 58, 0, 72, 8)
+        cloud_path.cubicTo(86, 0, 104, 2, 114, 14)
+        cloud_path.cubicTo(126, 8, 142, 14, 144, 26)
+        cloud_path.lineTo(144, h - 14)
+        cloud_path.cubicTo(150, h - 4, 120, h - 2, 100, h - 14)
+        cloud_path.cubicTo(90, h, 70, h + 2, 50, h - 12)
+        cloud_path.cubicTo(36, h, 20, h - 2, 10, h - 14)
+        cloud_path.closeSubpath()
+
+        p.drawPath(cloud_path)
+        # Small connection circles to pet
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 150))
+        for r in [5, 3.5, 2.5]:
+            p.drawEllipse(QPointF(w // 2 + self._cloud_offset, h + r), r, r * 0.7)
+
+        # Text
+        p.setFont(QFont("Microsoft YaHei", 9))
+        p.setPen(QColor(80, 80, 90))
+        p.drawText(QRect(20, 16, w - 36, h - 30), Qt.AlignLeft | Qt.TextWordWrap, self._text)
+
+        p.end()
+
+    def cleanup(self):
+        self._fade_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
+# ═════════════════════════════════════════════════════════════
+# ShoutBubble — jagged excitement bubble with shake
+# ═════════════════════════════════════════════════════════════
+class ShoutBubble(QWidget):
+    def __init__(self, parent, pet_name: str, text: str, skin: str):
+        super().__init__()
+        self._parent = parent
+        self._text = text
+        self._opacity = 1.0
+        self._life = 0.0
+        self._shake = 0
+        self._duration = max(2.0, len(text) * 0.08 + 1.5)
+        self._wm = None
+
+        pw, ph = 180, 75
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(pw, ph)
+
+        self._position_card(pw, ph)
+
+        self._fade_timer = QTimer(self)
+        self._fade_timer.timeout.connect(self._tick)
+        self._fade_timer.start(50)
+
+        self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
+
+    def _position_card(self, w, h):
+        pp = self._parent.pos()
+        pw = self._parent.width()
+        x = pp.x() + (pw - w) // 2
+        y = pp.y() - h - 8
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if y + h > screen.bottom():
+            y = pp.y() - h - 8
+        if y < screen.top():
+            y = pp.y() + self._parent.height() + 8
+        self.move(max(screen.left(), min(screen.right() - w, x)), y)
+
+    def _tick(self):
+        self._life += 0.05
+        # Shake animation
+        if self._life < 0.6:
+            self._shake = int(math.sin(self._life * 30) * (0.6 - self._life) * 8)
+        else:
+            self._shake = 0
+        if self._life > self._duration:
+            self._opacity -= 0.06
+            if self._opacity <= 0:
+                self._fade_timer.stop()
+                self.hide()
+                self.deleteLater()
+                return
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity)
+        w, h = self.width(), self.height()
+
+        # Jagged spiky border
+        p.setPen(QPen(QColor(255, 80, 80), 3))
+        p.setBrush(QColor(255, 245, 220, 235))
+        jagged = QPainterPath()
+        jagged.moveTo(12, 4)
+        # Top zigzag
+        for i in range(9):
+            jx = 12 + i * (w - 24) / 8
+            jagged.lineTo(jx + (w - 24) / 16, 4 + (10 if i % 2 else -4))
+        jagged.lineTo(w - 6, 20)
+        # Right zigzag
+        for i in range(4):
+            jy = 20 + i * (h - 36) / 3
+            jagged.lineTo(w - 6 + (8 if i % 2 else -2), jy + (h - 36) / 6)
+        jagged.lineTo(w - 6, h - 10)
+        # Bottom zigzag
+        for i in range(9):
+            jx = w - 6 - i * (w - 24) / 8
+            jagged.lineTo(jx - (w - 24) / 16, h - 10 + (8 if i % 2 else -6))
+        jagged.lineTo(6, h - 22)
+        # Left zigzag
+        for i in range(4):
+            jy = h - 22 - i * (h - 42) / 3
+            jagged.lineTo(6 + (-4 if i % 2 else 6), jy - (h - 42) / 6)
+        jagged.closeSubpath()
+
+        p.drawPath(QPainterPath())  # reset — let me draw simpler
+        p.setPen(QPen(QColor(255, 100, 60), 3))
+        p.setBrush(QColor(255, 245, 220, 240))
+        shifted = QRect(4 + self._shake, 4, w - 8, h - 8)
+        p.drawRoundedRect(shifted, 12, 12)
+
+        # Exclamation marks
+        emoji_font = QFont("Segoe UI Emoji", 22)
+        p.setFont(emoji_font)
+        p.setPen(Qt.white)
+        p.drawText(QRect(6, 6, 36, 36), Qt.AlignCenter, "💥")
+
+        # Text
+        p.setFont(QFont("Microsoft YaHei", 10))
+        p.setFont(p.font())  # ensure bold-like
+        f = QFont("Microsoft YaHei", 9)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(200, 30, 30))
+        p.drawText(QRect(42 + self._shake, 14, w - 54, h - 24), Qt.AlignLeft | Qt.TextWordWrap, self._text)
+
+        # Action lines
+        p.setPen(QPen(QColor(255, 100, 60, 100), 2))
+        for i in range(3):
+            ly = 24 + i * 14
+            p.drawLine(46, ly, 46 + random.randint(10, 25), ly - random.randint(-4, 4))
+
+        p.end()
+
+    def cleanup(self):
+        self._fade_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
+# ═════════════════════════════════════════════════════════════
+# WhisperBubble — small translucent bubble for shy/quiet lines
+# ═════════════════════════════════════════════════════════════
+class WhisperBubble(QWidget):
+    def __init__(self, parent, pet_name: str, text: str, skin: str):
+        super().__init__()
+        self._parent = parent
+        self._text = text
+        self._opacity = 0.75
+        self._life = 0.0
+        self._duration = max(2.0, len(text) * 0.08 + 1.5)
+        self._wm = None
+
+        pw, ph = 140, 50
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(pw, ph)
+
+        self._position_card(pw, ph)
+
+        self._fade_timer = QTimer(self)
+        self._fade_timer.timeout.connect(self._tick)
+        self._fade_timer.start(60)
+
+        self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
+
+    def _position_card(self, w, h):
+        pp = self._parent.pos()
+        pw = self._parent.width()
+        ph = self._parent.height()
+        x = pp.x() + pw // 2 - w // 2
+        y = pp.y() - h - 2
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if y < screen.top():
+            y = pp.y() + ph + 2
+        self.move(max(screen.left(), min(screen.right() - w, x)), y)
+
+    def _tick(self):
+        self._life += 0.06
+        if self._life > self._duration:
+            self._opacity -= 0.04
+            if self._opacity <= 0:
+                self._fade_timer.stop()
+                self.hide()
+                self.deleteLater()
+                return
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity)
+        w, h = self.width(), self.height()
+
+        # Soft whisper bubble
+        p.setPen(QPen(QColor(180, 180, 200, 120), 1))
+        p.setBrush(QColor(245, 245, 255, 180))
+        p.drawRoundedRect(QRect(2, 2, w - 4, h - 4), 10, 10)
+
+        # Small dots (whisper indication)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(160, 160, 180, 100))
+        p.drawEllipse(QPoint(w // 2, h - 2), 3, 2)
+        p.drawEllipse(QPoint(w // 2 - 6, h - 1), 2, 1.5)
+        p.drawEllipse(QPoint(w // 2 + 6, h - 1), 2, 1.5)
+
+        # Text — small and light
+        f = QFont("Microsoft YaHei", 8)
+        p.setFont(f)
+        p.setPen(QColor(120, 120, 140))
+        p.drawText(QRect(10, 8, w - 20, h - 16), Qt.AlignLeft | Qt.TextWordWrap, self._text)
+
+        p.end()
+
+    def cleanup(self):
+        self._fade_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
+# ═════════════════════════════════════════════════════════════
+# StatusPopup — compact info card for status reports
+# ═════════════════════════════════════════════════════════════
+class StatusPopup(QWidget):
+    def __init__(self, parent, pet_name: str, text: str, skin: str):
+        super().__init__()
+        self._parent = parent
+        self._text = text
+        self._opacity = 1.0
+        self._life = 0.0
+        self._duration = max(2.0, len(text) * 0.06 + 1.5)
+        self._wm = None
+        self._slide = 0
+
+        pw, ph = 160, 42
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(pw, ph)
+
+        self._position_card(pw, ph)
+
+        self._fade_timer = QTimer(self)
+        self._fade_timer.timeout.connect(self._tick)
+        self._fade_timer.start(50)
+
+        self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
+
+    def _position_card(self, w, h):
+        pp = self._parent.pos()
+        pw = self._parent.width()
+        x = pp.x() + pw + 4
+        y = pp.y() + 4
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if x + w > screen.right():
+            x = pp.x() - w - 4
+        self.move(x, y)
+
+    def _tick(self):
+        self._life += 0.05
+        self._slide = min(1.0, self._life / 0.2)
+        if self._life > self._duration:
+            self._opacity -= 0.08
+            if self._opacity <= 0:
+                self._fade_timer.stop()
+                self.hide()
+                self.deleteLater()
+                return
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity * self._slide)
+        w, h = self.width(), self.height()
+
+        # Compact card
+        p.setPen(QPen(QColor(100, 100, 100, 180), 1.5))
+        p.setBrush(QColor(30, 30, 35, 220))
+        p.drawRoundedRect(QRect(2, 2, w - 4, h - 4), 8, 8)
+
+        # Status icon
+        icon_font = QFont("Segoe UI Emoji", 14)
+        p.setFont(icon_font)
+        if "饿" in self._text:
+            icon = "🍔"
+        elif "渴" in self._text:
+            icon = "💧"
+        elif "心情" in self._text or "emo" in self._text.lower():
+            icon = "💊"
+        elif "时间" in self._text or "休息" in self._text:
+            icon = "⏰"
+        else:
+            icon = "📋"
+        p.drawText(QRect(8, 6, 24, 24), Qt.AlignCenter, icon)
+
+        # Text
+        p.setFont(QFont("Microsoft YaHei", 9))
+        p.setPen(QColor(220, 220, 230))
+        p.drawText(QRect(34, 6, w - 42, h - 12), Qt.AlignLeft | Qt.AlignVCenter, self._text)
+
+        p.end()
+
+    def cleanup(self):
+        self._fade_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
+# ── Style mapping by trigger ──────────────────────────────────
+TRIGGER_STYLES = {
+    "greeting":       [STYLE_CHAT, STYLE_COMIC],
+    "idle_low_mood":  [STYLE_WHISPER, STYLE_CHAT],
+    "late_night":     [STYLE_WHISPER, STYLE_THOUGHT],
+    "remind_rest":    [STYLE_STATUS, STYLE_SHOUT],
+    "click":          [STYLE_SHOUT, STYLE_COMIC, STYLE_CHAT],
+    "feeding":        [STYLE_CHAT, STYLE_COMIC],
+    "callback":       [STYLE_SHOUT, STYLE_CHAT],
+    "long_idle":      [STYLE_THOUGHT, STYLE_WHISPER],
+    "morning":        [STYLE_CHAT, STYLE_COMIC],
+    "noon":           [STYLE_STATUS, STYLE_CHAT],
+    "evening":        [STYLE_THOUGHT, STYLE_CHAT],
+    "hungry":         [STYLE_STATUS, STYLE_WHISPER],
+    "thirsty":        [STYLE_STATUS, STYLE_WHISPER],
+    "low_mood_specific": [STYLE_WHISPER, STYLE_THOUGHT],
+}
+
+
+def show_dialogue(parent, pet_name: str, text: str, skin: str, trigger: str = "click") -> QWidget:
+    """Pick style by trigger, show dialogue bubble. Returns the widget."""
+    styles = TRIGGER_STYLES.get(trigger, [STYLE_CHAT, STYLE_COMIC])
+    style = random.choice(styles)
+
+    style_map = {
+        STYLE_CHAT: lambda: ChatCard(parent, pet_name, text, skin),
+        STYLE_COMIC: lambda: ComicPanel(parent, pet_name, text, skin),
+        STYLE_THOUGHT: lambda: ThoughtBubble(parent, pet_name, text, skin),
+        STYLE_SHOUT: lambda: ShoutBubble(parent, pet_name, text, skin),
+        STYLE_WHISPER: lambda: WhisperBubble(parent, pet_name, text, skin),
+        STYLE_STATUS: lambda: StatusPopup(parent, pet_name, text, skin),
+    }
+    return style_map.get(style, style_map[STYLE_CHAT])()
 
 
 def cleanup_dialogue(widget):
