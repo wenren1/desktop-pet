@@ -609,23 +609,43 @@ class DesktopPet(QWidget):
     # ── Status decay ───────────────────────────────────────
     def _decay_status(self):
         r = 1.0
-        if self._snap_target is not None:
+        in_snap = self._snap_target is not None
+        hidden = not self.isVisible()
+
+        if in_snap:
             r = 0.5
-        self.mood = max(0, self.mood - round(1 * r))
+            self.mood = min(100, self.mood + 1)
+            self.energy = min(100, self.energy + 1)
+        elif hidden:
+            self.energy = min(100, self.energy + 3)
+            r = 0.8
+
+        self.mood = max(0, self.mood - round(1 * r)) if not in_snap else self.mood
         self.hunger = min(100, self.hunger + round(1 * r))
         self.thirst = min(100, self.thirst + round(1 * r))
-        self.energy = max(0, self.energy - round(1 * r))
-        if not self.isVisible():
-            self.energy = min(100, self.energy + 1)
+        if not in_snap and not hidden:
+            self.energy = max(0, self.energy - round(1 * r))
+
+        # Nap when energy hits 0
+        if self.energy == 0 and not getattr(self, '_napping', False):
+            self._napping = True
+            self.engine.set_state(PetState.IDLE)
+            QTimer.singleShot(30000, self._wake_from_nap)
 
         tip = (f"{self.engine.pet_name}\n"
                f"🍔饱腹:{100-self.hunger}% 💧饮水:{100-self.thirst}%\n"
                f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond}")
-        if self._snap_target is not None:
+        if in_snap:
             remaining = max(0, int(self._snap_stay_until - time.time()))
             tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
         self.setToolTip(tip)
         self._auto_show_low_stats()
+
+    def _wake_from_nap(self):
+        self._napping = False
+        self.energy = min(100, self.energy + 20)
+        self.mood = min(100, self.mood + 5)
+        self._say("greeting")
 
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
@@ -700,9 +720,17 @@ class DesktopPet(QWidget):
         hour = time.localtime().tm_hour
         elapsed = now - self._last_interaction
 
-        # Greeting on first launch
+        # Greeting on first launch + daily bonus
         if not self._greeted and elapsed > 2.0:
             self._greeted = True
+            today = time.strftime("%Y-%m-%d")
+            last = self.config.get("last_online_date", "")
+            if today != last:
+                self.mood = min(100, self.mood + 10)
+                self.bond = min(100, self.bond + 5)
+                self.energy = min(100, self.energy + 10)
+                self.config["last_online_date"] = today
+                save_config(self.config)
             self._say("greeting")
             return
 
