@@ -419,10 +419,7 @@ class DesktopPet(QWidget):
         self._status_auto_timer.setSingleShot(True)
         self._status_auto_timer.timeout.connect(self._hide_status_panel)
 
-        self._recovery_queue = []
-        self._recovery_timer = QTimer(self)
-        self._recovery_timer.setSingleShot(True)
-        self._recovery_timer.timeout.connect(self._show_next_recovery)
+        self._recovery_popup = None
 
         self._dragging = False
         self._drag_offset = QPoint()
@@ -721,22 +718,18 @@ class DesktopPet(QWidget):
         self._napping = False
         self.energy = min(100, self.energy + 20)
         self.mood = min(100, self.mood + 5)
-        self._notify_recovery("⚡", "精力 +20")
-        self._notify_recovery("😊", "心情 +5")
+        self._notify_recovery("⚡", "精力 +20", 0)
+        self._notify_recovery("😊", "心情 +5", 1200)
         self._say("greeting")
 
-    def _notify_recovery(self, emoji: str, text: str):
-        """Queue a floating recovery notification above the pet."""
-        self._recovery_queue.append((emoji, text))
-        if not self._recovery_timer.isActive():
-            self._recovery_timer.start(200)
+    def _notify_recovery(self, emoji: str, text: str, delay_ms: int = 0):
+        """Show a floating recovery notification above the pet after a delay."""
+        QTimer.singleShot(delay_ms, lambda: self._do_show_recovery(emoji, text))
 
-    def _show_next_recovery(self):
-        if self._recovery_queue:
-            emoji, text = self._recovery_queue.pop(0)
-            popup = RecoveryPopup(self, emoji, text)
-            QTimer.singleShot(1000, popup.cleanup)
-            self._recovery_timer.start(1100)
+    def _do_show_recovery(self, emoji: str, text: str):
+        self._recovery_popup = RecoveryPopup(self, emoji, text)
+        QTimer.singleShot(1200, self._recovery_popup.cleanup)
+        QTimer.singleShot(1500, lambda: setattr(self, '_recovery_popup', None))
 
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
@@ -820,9 +813,9 @@ class DesktopPet(QWidget):
                 self.mood = min(100, self.mood + 10)
                 self.bond = min(100, self.bond + 5)
                 self.energy = min(100, self.energy + 10)
-                self._notify_recovery("😊", "心情 +10")
-                self._notify_recovery("⚡", "精力 +10")
-                self._notify_recovery("💕", "亲密 +5")
+                self._notify_recovery("😊", "心情 +10", 0)
+                self._notify_recovery("⚡", "精力 +10", 1200)
+                self._notify_recovery("💕", "亲密 +5", 2400)
                 self.config["last_online_date"] = today
                 save_config(self.config)
             self._say("greeting")
@@ -1097,9 +1090,9 @@ class DesktopPet(QWidget):
             self.hunger = max(0, self.hunger - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 3)
-            self._notify_recovery("🍔", "饱腹 +35%")
-            self._notify_recovery("😊", "心情 +15")
-            self._notify_recovery("💕", "亲密 +3")
+            self._notify_recovery("🍔", "饱腹 +35%", 0)
+            self._notify_recovery("😊", "心情 +15", 1200)
+            self._notify_recovery("💕", "亲密 +3", 2400)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -1107,9 +1100,9 @@ class DesktopPet(QWidget):
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 2)
-            self._notify_recovery("💧", "饮水 +35%")
-            self._notify_recovery("😊", "心情 +15")
-            self._notify_recovery("💕", "亲密 +2")
+            self._notify_recovery("💧", "饮水 +35%", 0)
+            self._notify_recovery("😊", "心情 +15", 1200)
+            self._notify_recovery("💕", "亲密 +2", 2400)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -1117,8 +1110,8 @@ class DesktopPet(QWidget):
             self.mood = min(100, self.mood + 25)
             self.energy = max(0, self.energy - 15)
             self.bond = min(100, self.bond + 5)
-            self._notify_recovery("😊", "心情 +25")
-            self._notify_recovery("💕", "亲密 +5")
+            self._notify_recovery("😊", "心情 +25", 0)
+            self._notify_recovery("💕", "亲密 +5", 1200)
             self.engine.set_state(PetState.SPECIAL, 2.0)
             self._show_name_temp()
             self._say("feeding")
