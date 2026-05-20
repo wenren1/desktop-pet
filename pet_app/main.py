@@ -442,6 +442,10 @@ class DesktopPet(QWidget):
 
         self._popups = []
         self._passive_last = {}
+        self._click_streak = 0
+        self._last_click_time = 0.0
+        self._consecutive_days = config.get("consecutive_days", 0)
+        self._prev_bond_stage = self._bond_stage
 
         self._dragging = False
         self._drag_offset = QPoint()
@@ -882,12 +886,29 @@ class DesktopPet(QWidget):
             today = time.strftime("%Y-%m-%d")
             last = self.config.get("last_online_date", "")
             if today != last:
+                # Consecutive days: +1 if yesterday, else reset to 1
+                yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+                if last == yesterday:
+                    self._consecutive_days += 1
+                else:
+                    self._consecutive_days = 1
+                self.config["consecutive_days"] = self._consecutive_days
+
+                base_bond = 5
+                extra = ""
+                if self._consecutive_days == 3:
+                    base_bond += 5
+                    extra = " (连续3天!)"
+                elif self._consecutive_days >= 7 and self._consecutive_days % 7 == 0:
+                    base_bond += 8
+                    extra = f" (连续{self._consecutive_days}天!🎉)"
+
                 self.mood = min(100, self.mood + 10)
-                self.bond = min(100, self.bond + 5)
+                self.bond = min(100, self.bond + base_bond)
                 self.energy = min(100, self.energy + 10)
                 self._notify_recovery("😊", "心情 +10", 0)
                 self._notify_recovery("⚡", "精力 +10", 1800)
-                self._notify_recovery("💕", "亲密 +5", 3600)
+                self._notify_recovery("💕", f"亲密 +{base_bond}{extra}", 3600)
                 self.config["last_online_date"] = today
                 save_config(self.config)
             self._say("greeting")
@@ -942,6 +963,12 @@ class DesktopPet(QWidget):
             self._say("low_mood_specific")
         elif self.mood >= 40:
             self._status_alerted["low_mood"] = False
+
+        # Bond stage milestone
+        current_stage = self._bond_stage
+        if current_stage != self._prev_bond_stage:
+            self._prev_bond_stage = current_stage
+            self._say("bond_stage", multi_turn=False)
 
     # ── Tray commands ──────────────────────────────────────
     def _poll_commands(self):
@@ -1066,6 +1093,19 @@ class DesktopPet(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._show_name_temp()
+            # Click streak: 3 clicks within 30s = 摸摸头 bonus
+            now = time.time()
+            if now - self._last_click_time < 30:
+                self._click_streak += 1
+            else:
+                self._click_streak = 1
+            self._last_click_time = now
+            if self._click_streak >= 3:
+                self.bond = min(100, self.bond + 3)
+                self.mood = min(100, self.mood + 8)
+                self._notify_recovery("💕", "摸摸头 +3", 0)
+                self._click_streak = 0
+
             if self.win_mgr and not self.win_mgr.transparent:
                 self._dragging = True
                 self._drag_offset = event.globalPosition().toPoint() - self.pos()
