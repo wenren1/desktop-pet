@@ -144,6 +144,89 @@ class CallbackWidget(QWidget):
         self.deleteLater()
 
 
+class ParticleEffect(QWidget):
+    """Animated particles floating up from the pet."""
+
+    def __init__(self, parent, emoji: str, color: QColor, count: int = 5):
+        super().__init__()
+        self._parent = parent
+        self._opacity = 1.0
+        self._life = 0.0
+        self._emoji = emoji
+        self._color = color
+
+        pp = parent.pos()
+        pw = parent.width()
+        ph = parent.height()
+        w, h = 120, 80
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(w, h)
+        self.move(pp.x() + pw // 2 - w // 2, pp.y() - h)
+
+        # Generate random particles
+        self._particles = []
+        for _ in range(count):
+            self._particles.append({
+                'x': random.uniform(20, w - 20),
+                'y': random.uniform(h * 0.3, h - 10),
+                'vx': random.uniform(-15, 15),
+                'vy': random.uniform(-45, -20),
+                'life': random.uniform(0.0, 0.4),
+                'max_life': random.uniform(0.8, 1.3),
+            })
+
+        self._wm = None if not self.isVisible() else None  # deferred to showEvent
+        self._anim_timer = QTimer(self)
+        self._anim_timer.timeout.connect(self._tick)
+        self._anim_timer.start(33)
+        self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._wm is None:
+            self._wm = WindowManager(int(self.winId()))
+            self._wm.set_topmost()
+            self._wm.disable_transparent()
+
+    def _tick(self):
+        self._life += 0.033
+        all_dead = True
+        for p in self._particles:
+            p['x'] += p['vx'] * 0.033
+            p['y'] += p['vy'] * 0.033
+            p['life'] += 0.033
+            if p['life'] < p['max_life']:
+                all_dead = False
+        if all_dead or self._life > 1.8:
+            self._anim_timer.stop()
+            self.hide()
+            self.deleteLater()
+            return
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for pt in self._particles:
+            t = pt['life'] / pt['max_life'] if pt['max_life'] > 0 else 1
+            if t >= 1:
+                continue
+            alpha = 1.0 - t
+            size = 10 + (1 - t) * 6
+            p.setOpacity(alpha)
+            p.setFont(QFont("Segoe UI Emoji", int(size)))
+            p.setPen(Qt.white)
+            p.drawText(QRectF(pt['x'] - 8, pt['y'] - 8, 16, 16), Qt.AlignCenter, self._emoji)
+        p.end()
+
+    def cleanup(self):
+        self._anim_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
 class RecoveryPopup(QWidget):
     """Floating emoji + value above the pet — auto-sizes to content."""
 
@@ -1221,6 +1304,7 @@ class DesktopPet(QWidget):
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 2)
+            ParticleEffect(self, "💧", QColor(50, 155, 235), count=5)
             self._notify_recovery("💧", "饮水 +35%", 0)
             self._notify_recovery("😊", "心情 +15", 1800)
             self._notify_recovery("💕", "亲密 +2", 3600)
