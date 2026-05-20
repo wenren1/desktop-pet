@@ -144,96 +144,6 @@ class CallbackWidget(QWidget):
         self.deleteLater()
 
 
-class ParticleEffect(QWidget):
-    """Animated particles floating up from the pet — overlay above pet."""
-
-    def __init__(self, parent, emoji: str, color: QColor, count: int = 5):
-        super().__init__()
-        self._parent = parent
-        self._life = 0.0
-        self._emoji = emoji
-
-        pp = parent.pos()
-        pw = parent.width()
-        ph = parent.height()
-        w, h = 100, 90
-        px = pp.x() + pw // 2 - w // 2
-        py = pp.y() - h + 10
-
-        from PySide6.QtWidgets import QApplication
-        screen = QApplication.primaryScreen().availableGeometry()
-        if py < screen.top():
-            py = pp.y() + ph // 2 - h // 2
-        px = max(screen.left(), min(screen.right() - w, px))
-
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setFixedSize(w, h)
-        self.move(px, py)
-
-        self._particles = []
-        for _ in range(count):
-            self._particles.append({
-                'x': random.uniform(15, w - 15),
-                'y': random.uniform(h - 25, h - 5),
-                'vx': random.uniform(-20, 20),
-                'vy': random.uniform(-50, -25),
-                'size': random.uniform(14, 22),
-                'life': 0.0,
-                'max_life': random.uniform(0.7, 1.2),
-            })
-
-        self._anim_timer = QTimer(self)
-        self._anim_timer.timeout.connect(self._tick)
-        self._anim_timer.start(30)
-        self.show()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        wm = WindowManager(int(self.winId()))
-        wm.set_topmost()
-        wm.disable_transparent()
-
-    def _tick(self):
-        self._life += 0.03
-        all_dead = True
-        for p in self._particles:
-            p['x'] += p['vx'] * 0.03
-            p['y'] += p['vy'] * 0.03
-            p['vy'] += 2
-            p['life'] += 0.03
-            if p['life'] < p['max_life']:
-                all_dead = False
-        if all_dead or self._life > 1.5:
-            self._anim_timer.stop()
-            self.hide()
-            self.deleteLater()
-            return
-        self.update()
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        for pt in self._particles:
-            t = pt['life'] / pt['max_life'] if pt['max_life'] > 0 else 1
-            if t >= 1:
-                continue
-            alpha = max(0.0, 1.0 - t)
-            sz = int(pt['size'] * (1.0 + t * 0.3))
-            p.setOpacity(alpha)
-            p.setFont(QFont("Segoe UI Emoji", sz))
-            p.setPen(Qt.white)
-            p.drawText(QRectF(pt['x'] - sz, pt['y'] - sz, sz * 2, sz * 2),
-                       Qt.AlignCenter, self._emoji)
-        p.end()
-
-    def cleanup(self):
-        self._anim_timer.stop()
-        self.hide()
-        self.deleteLater()
-
-
 class RecoveryPopup(QWidget):
     """Floating emoji + value above the pet — auto-sizes to content."""
 
@@ -537,6 +447,8 @@ class DesktopPet(QWidget):
         self._petting_used_today = False
         self._consecutive_days = config.get("consecutive_days", 0)
         self._prev_bond_stage = self._bond_stage
+        self._activity_log = []
+        self._daily_stats = {"feed": 0, "drink": 0, "play": 0}
 
         self._dragging = False
         self._drag_offset = QPoint()
@@ -857,12 +769,25 @@ class DesktopPet(QWidget):
             self.engine.set_state(PetState.IDLE)
             QTimer.singleShot(30000, self._wake_from_nap)
 
+        today_str = time.strftime("%Y-%m-%d")
+        if getattr(self, '_log_date', '') != today_str:
+            self._log_date = today_str
+            self._daily_stats = {"feed": 0, "drink": 0, "play": 0}
+            self._activity_log = []
+
         tip = (f"{self.engine.pet_name}\n"
                f"🍔饱腹:{100-self.hunger}% 💧饮水:{100-self.thirst}%\n"
-               f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond} ({self._bond_stage})")
+               f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond} ({self._bond_stage})\n"
+               f"今日: 喂{self._daily_stats.get('feed',0)}次 "
+               f"喝{self._daily_stats.get('drink',0)}次 "
+               f"玩{self._daily_stats.get('play',0)}次")
         if in_snap:
             remaining = max(0, int(self._snap_stay_until - time.time()))
             tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
+        if self._activity_log:
+            tip += "\n── 最近 ──"
+            for t, e, a, d in self._activity_log[-5:]:
+                tip += f"\n{t} {e} {d}"
         self.setToolTip(tip)
         self._auto_show_low_stats()
 
@@ -873,6 +798,14 @@ class DesktopPet(QWidget):
         self._notify_recovery("⚡", "精力 +20", 0)
         self._notify_recovery("😊", "心情 +5", 1800)
         self._say("greeting")
+
+    def _log_activity(self, action: str, emoji: str, detail: str):
+        """Record an activity for the tooltip log."""
+        t = time.strftime("%H:%M")
+        self._activity_log.append((t, emoji, action, detail))
+        if len(self._activity_log) > 10:
+            self._activity_log.pop(0)
+        self._daily_stats[action] = self._daily_stats.get(action, 0) + 1
 
     def _notify_passive(self, emoji: str, text: str, key: str):
         """Throttled passive recovery notification — max once per 90s per stat."""
@@ -1301,6 +1234,7 @@ class DesktopPet(QWidget):
             self.hunger = max(0, self.hunger - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 3)
+            self._log_activity("feed", "🍔", "饱腹 +35%")
             self._notify_recovery("🍔", "饱腹 +35%", 0)
             self._notify_recovery("😊", "心情 +15", 1800)
             self._notify_recovery("💕", "亲密 +3", 3600)
@@ -1311,7 +1245,7 @@ class DesktopPet(QWidget):
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 2)
-            ParticleEffect(self, "💧", QColor(50, 155, 235), count=5)
+            self._log_activity("drink", "💧", "饮水 +35%")
             self._notify_recovery("💧", "饮水 +35%", 0)
             self._notify_recovery("😊", "心情 +15", 1800)
             self._notify_recovery("💕", "亲密 +2", 3600)
@@ -1322,6 +1256,7 @@ class DesktopPet(QWidget):
             self.mood = min(100, self.mood + 25)
             self.energy = max(0, self.energy - 15)
             self.bond = min(100, self.bond + 5)
+            self._log_activity("play", "😊", "心情 +25")
             self._notify_recovery("😊", "心情 +25", 0)
             self._notify_recovery("💕", "亲密 +5", 1800)
             self.engine.set_state(PetState.SPECIAL, 2.0)
