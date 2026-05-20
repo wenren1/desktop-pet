@@ -27,6 +27,13 @@ from dialogue_bubble import show_dialogue, cleanup_dialogue
 
 PET_W, PET_H = 128, 170
 DIALOGUE_COOLDOWN = 3.0
+
+# Hardcoded line pairs: {first_line: (followup_line, followup_trigger)}
+DIALOGUE_PAIRS = {
+    "我是男人，你是我的宝贝吗？(◕‿◕✿)": (
+        "是的话，还不快给我点吃的喝的，我要哦西啦！！(๑´ڡ`๑)♡", "hungry"
+    ),
+}
 NAME_ZONE_H = 24
 SNAP_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180]
 SNAP_MAX_MINUTES = 180
@@ -455,12 +462,24 @@ class DesktopPet(QWidget):
         self._dialogue = show_dialogue(self, self.engine.pet_name, text, skin_key, trigger)
         self._last_interaction = now
 
-        # Multi-turn: some triggers get follow-up lines
-        if multi_turn and trigger in ("late_night", "idle_low_mood", "callback", "morning", "low_mood_specific"):
-            follow_text = self._pick_followup(skin_key, trigger, text)
+        # Multi-turn: paired lines or random follow-ups
+        if multi_turn:
+            follow_text = None
+            follow_trigger = trigger
+
+            # Check hardcoded pairs first
+            if text in DIALOGUE_PAIRS:
+                follow_text, follow_trigger = DIALOGUE_PAIRS[text]
+
+            # Random follow-up for emotional triggers
+            elif trigger in ("late_night", "idle_low_mood", "callback", "morning",
+                             "low_mood_specific", "greeting"):
+                follow_text = self._pick_followup(skin_key, trigger, text)
+                follow_trigger = trigger
+
             if follow_text:
-                self._multi_turn_queue = [(trigger, follow_text, False)]
-                self._multi_turn_timer.start(1800)
+                self._multi_turn_queue = [(follow_trigger, follow_text, False)]
+                self._multi_turn_timer.start(2000)
 
     def _next_multi_turn(self):
         if self._multi_turn_queue:
