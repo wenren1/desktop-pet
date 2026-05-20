@@ -7,7 +7,7 @@ import random
 import math
 
 from PySide6.QtWidgets import QWidget, QApplication
-from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QRectF
+from PySide6.QtCore import Qt, QTimer, QPoint, QPointF, QRect, QRectF
 from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush, QPainterPath, QFontMetrics
 
 from window_manager import WindowManager
