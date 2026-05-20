@@ -12,7 +12,7 @@ import queue
 from PySide6.QtWidgets import (QApplication, QWidget, QMenu,
                                 QInputDialog)
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect
-from PySide6.QtGui import QPainter, QFont, QColor, QPen
+from PySide6.QtGui import QPainter, QFont, QColor, QPen, QBrush
 
 from pet_engine import PetEngine, PetState
 from window_manager import WindowManager
@@ -144,6 +144,161 @@ class CallbackWidget(QWidget):
         self.deleteLater()
 
 
+class StatusPanel(QWidget):
+    """Floating status panel — appears to the right of the pet."""
+
+    def __init__(self, parent):
+        super().__init__()
+        self._parent = parent
+        self._opacity = 0.0
+        self._life = 0.0
+
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFixedSize(128, 126)
+        self._position()
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.timeout.connect(self._tick)
+        self._anim_timer.start(40)
+
+        self._wm = WindowManager(int(self.winId()))
+        self._wm.set_topmost()
+        self._wm.disable_transparent()
+
+        self.show()
+
+    def _position(self):
+        pp = self._parent.pos()
+        pw = self._parent.width()
+        ph = self._parent.height()
+        x = pp.x() + pw + 8
+        y = pp.y() + (ph - self.height()) // 2
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if x + self.width() > screen.right():
+            x = pp.x() - self.width() - 8
+        if y + self.height() > screen.bottom():
+            y = screen.bottom() - self.height() - 4
+        if y < screen.top():
+            y = screen.top() + 4
+        self.move(x, y)
+
+    def refresh(self, name: str, satiety: int, hydration: int, mood: int, energy: int, bond: int):
+        self._name = name
+        self._satiety = satiety
+        self._hydration = hydration
+        self._mood = mood
+        self._energy = energy
+        self._bond = bond
+        self.update()
+
+    def _tick(self):
+        self._life += 0.04
+        if self._opacity < 1.0:
+            self._opacity = min(1.0, self._opacity + 0.08)
+        self._position()
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._opacity)
+
+        w, h = self.width(), self.height()
+
+        # Panel bg
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        p.setBrush(QColor(16, 16, 22, 225))
+        p.drawRoundedRect(QRect(0, 0, w, h), 10, 10)
+
+        # Title
+        title_font = QFont("Microsoft YaHei", 8)
+        title_font.setBold(True)
+        p.setFont(title_font)
+        p.setPen(QColor(220, 220, 230))
+        p.drawText(QRect(10, 6, w - 20, 16), Qt.AlignCenter, self._name)
+
+        # Divider line
+        p.setPen(QPen(QColor(255, 255, 255, 25), 1))
+        p.drawLine(14, 24, w - 14, 24)
+
+        items = [
+            ("🍔", "饱腹", self._satiety, QColor(255, 150, 50)),
+            ("💧", "饮水", self._hydration, QColor(50, 155, 235)),
+            ("😊", "心情", self._mood, QColor(90, 200, 80)),
+            ("⚡", "精力", self._energy, QColor(215, 170, 30)),
+            ("💕", "亲密", self._bond, QColor(235, 95, 135)),
+        ]
+
+        bar_x = 52
+        bar_w = w - bar_x - 14
+        bar_h = 14
+        gap = 5
+        start_y = 30
+
+        emoji_font = QFont("Segoe UI Emoji", 12)
+        label_font = QFont("Microsoft YaHei", 8)
+        pct_font = QFont("Microsoft YaHei", 7)
+
+        for i, (emoji, label, val, base) in enumerate(items):
+            y = start_y + i * (bar_h + gap)
+
+            # Emoji
+            p.setFont(emoji_font)
+            p.setPen(Qt.white)
+            p.drawText(QRect(8, y, 20, bar_h), Qt.AlignVCenter, emoji)
+
+            # Label
+            p.setFont(label_font)
+            p.setPen(QColor(200, 200, 210))
+            p.drawText(QRect(26, y, 24, bar_h), Qt.AlignVCenter, label)
+
+            # Bar bg
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 15))
+            p.drawRoundedRect(QRect(bar_x, y + 1, bar_w, bar_h - 2), 5, 5)
+
+            # Bar color
+            if val > 60:
+                bar_color = base
+            elif val > 30:
+                t = (val - 30) / 30.0
+                bar_color = QColor(
+                    min(255, int(base.red() + (235 - base.red()) * (1 - t))),
+                    min(255, int(base.green() * t + 190 * (1 - t))),
+                    min(255, int(base.blue() * (1 - t))),
+                )
+            else:
+                bar_color = QColor(235, 50, 40)
+
+            # Bar fill
+            fill_w = int(bar_w * val / 100)
+            if fill_w > 0:
+                p.setBrush(QBrush(bar_color))
+                p.drawRoundedRect(QRect(bar_x, y + 1, fill_w, bar_h - 2), 5, 5)
+
+            # Low value flash
+            if val < 30:
+                flash = int((time.time() * 3) % 2)
+                if flash:
+                    p.setBrush(QBrush(QColor(240, 50, 40)))
+                    p.drawRoundedRect(QRect(bar_x, y + 1, fill_w, bar_h - 2), 5, 5)
+
+            # Value text
+            p.setFont(pct_font)
+            p.setPen(QColor(255, 255, 255, 230))
+            p.drawText(QRect(bar_x, y, bar_w, bar_h), Qt.AlignCenter, f"{val}%")
+
+        p.end()
+
+    def cleanup(self):
+        self._anim_timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
 class DesktopPet(QWidget):
     def __init__(self, config: dict, cmd_queue: queue.Queue):
         super().__init__()
@@ -152,6 +307,7 @@ class DesktopPet(QWidget):
         self.tray = None
         self._callback = None
         self._dialogue = None
+        self._status_panel = None
         self._last_interaction = time.time()
         self._last_dialogue = 0.0
         self._greeted = False
@@ -161,7 +317,7 @@ class DesktopPet(QWidget):
         self._multi_turn_timer = QTimer(self)
         self._multi_turn_timer.setSingleShot(True)
         self._multi_turn_timer.timeout.connect(self._next_multi_turn)
-        self._status_alerted = {"hungry": False, "thirsty": False, "low_mood": False, "low_energy": False}
+        self._status_alerted = {"hungry": False, "thirsty": False, "low_mood": False}
 
         self.setWindowFlags(
             Qt.FramelessWindowHint |
@@ -188,11 +344,9 @@ class DesktopPet(QWidget):
         self.energy = 80
         self.bond = 10
 
-        # Status bar display
-        self._status_visible = False
         self._status_auto_timer = QTimer(self)
         self._status_auto_timer.setSingleShot(True)
-        self._status_auto_timer.timeout.connect(self._hide_status_auto)
+        self._status_auto_timer.timeout.connect(self._hide_status_panel)
 
         self._dragging = False
         self._drag_offset = QPoint()
@@ -265,31 +419,33 @@ class DesktopPet(QWidget):
 
     def enterEvent(self, event):
         self._show_name_temp()
-        self._status_visible = True
-        self._status_auto_timer.stop()
-        self.update()
+        self._show_status_panel()
 
     def leaveEvent(self, event):
         if self.config.get("name_auto_hide", True):
             self._reset_name_timer()
         self._status_auto_timer.start(800)
 
-    def _hide_status_auto(self):
-        self._status_visible = False
-        self.update()
+    def _hide_status_panel(self):
+        if self._status_panel:
+            self._status_panel.cleanup()
+            self._status_panel = None
 
-    def _check_low_stats(self):
-        """Auto-show low stats for 5 seconds."""
-        low = []
-        if self.hunger > 70: low.append("hunger")
-        if self.thirst > 70: low.append("thirst")
-        if self.mood < 30: low.append("mood")
-        if self.energy < 30: low.append("energy")
-        if low:
-            self._status_visible = True
-            self._status_auto_timer.stop()
+    def _show_status_panel(self):
+        self._status_auto_timer.stop()
+        if self._status_panel is None:
+            self._status_panel = StatusPanel(self)
+        self._status_panel.refresh(
+            self.engine.pet_name,
+            100 - self.hunger, 100 - self.thirst,
+            self.mood, self.energy, self.bond
+        )
+
+    def _auto_show_low_stats(self):
+        vals = [100 - self.hunger, 100 - self.thirst, self.mood, self.energy]
+        if any(v < 30 for v in vals):
+            self._show_status_panel()
             self._status_auto_timer.start(5000)
-            self.update()
 
     # ── Edge snap ──────────────────────────────────────────
     def _schedule_next_snap(self):
@@ -452,29 +608,24 @@ class DesktopPet(QWidget):
 
     # ── Status decay ───────────────────────────────────────
     def _decay_status(self):
-        # Base decay ×3 slower: mood-1, hunger+0.67→~1, thirst+0.67→~1 per 15s
-        in_snap = self._snap_target is not None
-        hidden = not self.isVisible()
-
-        # Rate multipliers
         r = 1.0
-        if in_snap or hidden:
+        if self._snap_target is not None:
             r = 0.5
-
         self.mood = max(0, self.mood - round(1 * r))
         self.hunger = min(100, self.hunger + round(1 * r))
         self.thirst = min(100, self.thirst + round(1 * r))
-        self.energy = max(0, self.energy - round(1 * r) + (3 if hidden else 0))
-        self.bond = max(0, self.bond)  # bond never decays passively
+        self.energy = max(0, self.energy - round(1 * r))
+        if not self.isVisible():
+            self.energy = min(100, self.energy + 1)
 
         tip = (f"{self.engine.pet_name}\n"
-               f"😊心情:{self.mood} 🍔饱腹:{100 - self.hunger}% 💧饮水:{100 - self.thirst}%\n"
-               f"⚡精力:{self.energy} 💕亲密:{self.bond}")
-        if in_snap:
+               f"🍔饱腹:{100-self.hunger}% 💧饮水:{100-self.thirst}%\n"
+               f"😊心情:{self.mood} ⚡精力:{self.energy} 💕亲密:{self.bond}")
+        if self._snap_target is not None:
             remaining = max(0, int(self._snap_stay_until - time.time()))
             tip += f"\n[吸附中] 剩余 {remaining // 60}分{remaining % 60}秒"
         self.setToolTip(tip)
-        self._check_low_stats()
+        self._auto_show_low_stats()
 
     # ── Dialogue system ────────────────────────────────────
     def _say(self, trigger: str, multi_turn: bool = True):
@@ -682,12 +833,6 @@ class DesktopPet(QWidget):
         self.engine.render_pet(painter, PET_W, PET_W)
         painter.restore()
 
-        if self._status_visible:
-            painter.save()
-            painter.translate(0, NAME_ZONE_H)
-            self._draw_status_bars(painter)
-            painter.restore()
-
         if self._snap_target is not None:
             self._draw_snap_indicator(painter)
 
@@ -708,83 +853,24 @@ class DesktopPet(QWidget):
         painter.drawText(QRect(tx, ty, tw, th), Qt.AlignCenter, text)
 
     def _draw_status_bars(self, painter: QPainter):
-        """Draw 5 horizontal status bars in a translucent panel."""
-        w, h = PET_W, PET_W  # pet render area
+        bar_x = PET_W - 10
+        bar_w = 6
+        bar_h_max = 56
+        bar_y = 14
 
-        # Panel background
-        panel_w, panel_h = 104, 86
-        panel_x = w - panel_w - 2
-        panel_y = 4
-        painter.setPen(QPen(QColor(255, 255, 255, 30), 1))
-        painter.setBrush(QColor(18, 18, 24, 210))
-        painter.drawRoundedRect(QRect(panel_x, panel_y, panel_w, panel_h), 8, 8)
-
-        bar_x = panel_x + 38
-        bar_w = 56
-        bar_h = 10
-        gap = 5
-        start_y = panel_y + 6
-
-        stats = [
-            ("🍔 饱腹", 100 - self.hunger, QColor(255, 160, 60), QColor(255, 200, 120)),
-            ("💧 饮水", 100 - self.thirst, QColor(60, 160, 240), QColor(120, 200, 255)),
-            ("😊 心情", self.mood, QColor(100, 210, 90), QColor(150, 240, 140)),
-            ("⚡ 精力", self.energy, QColor(220, 180, 40), QColor(255, 220, 100)),
-            ("💕 亲密", self.bond, QColor(240, 100, 140), QColor(255, 160, 190)),
-        ]
-
-        label_font = QFont("Microsoft YaHei", 7)
-        label_font.setBold(True)
-        painter.setFont(label_font)
-
-        for i, (label, val, base, highlight) in enumerate(stats):
-            y = start_y + i * (bar_h + gap)
-
-            # Color by health level
-            if val > 60:
-                bar_color = base
-            elif val > 30:
-                t = (val - 30) / 30.0
-                bar_color = QColor(
-                    int(base.red() + (255 - base.red()) * (1 - t) * 0.6),
-                    int(base.green() * t + 220 * (1 - t)),
-                    int(base.blue() * (1 - t * 0.5)),
-                )
-            else:
-                bar_color = QColor(240, 60, 50)
-
-            # Label
-            painter.setPen(QColor(210, 210, 220))
-            painter.drawText(QRect(panel_x + 4, y - 1, 32, bar_h),
-                             Qt.AlignLeft | Qt.AlignVCenter, label)
-
-            # Bar background
+        def _bar(value, color, y_off):
+            h = int(bar_h_max * value / 100)
+            y = bar_y + y_off + (bar_h_max - h)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 25))
-            painter.drawRoundedRect(QRect(bar_x, y, bar_w, bar_h), 4, 4)
+            painter.setBrush(QColor(0, 0, 0, 100))
+            painter.drawRoundedRect(bar_x - 1, bar_y + y_off - 1,
+                                    bar_w + 2, bar_h_max + 2, 2, 2)
+            painter.setBrush(color)
+            painter.drawRoundedRect(bar_x, y, bar_w, h, 2, 2)
 
-            # Bar fill
-            fill_w = int(bar_w * val / 100)
-            if fill_w > 0:
-                grad = QLinearGradient(QPointF(bar_x, y), QPointF(bar_x + bar_w, y))
-                grad.setColorAt(0, bar_color.lighter(120))
-                grad.setColorAt(0.6, bar_color)
-                grad.setColorAt(1, bar_color.darker(110))
-                # Flash effect for very low values
-                if val < 30:
-                    flash = int((time.time() * 3) % 2)
-                    bar_color = QColor(240, 50, 40) if flash else QColor(240, 80, 60)
-                painter.setBrush(QBrush(grad))
-                painter.setPen(QPen(bar_color.darker(130), 1))
-                painter.drawRoundedRect(QRect(bar_x, y, fill_w, bar_h), 4, 4)
-
-            # Percentage text
-            pct_font = QFont("Microsoft YaHei", 6)
-            painter.setFont(pct_font)
-            pct_alpha = 200 if val >= 30 else 255
-            painter.setPen(QColor(255, 255, 255, pct_alpha))
-            painter.drawText(QRect(bar_x, y, bar_w, bar_h),
-                             Qt.AlignCenter, f"{val}%")
+        _bar(self.mood, QColor(100, 220, 100), 0)
+        _bar(100 - self.hunger, QColor(255, 180, 60), bar_h_max + 4)
+        _bar(100 - self.thirst, QColor(80, 180, 255), (bar_h_max + 4) * 2)
 
     # ── Mouse events ───────────────────────────────────────
     def mousePressEvent(self, event):
@@ -889,7 +975,6 @@ class DesktopPet(QWidget):
             self.hunger = max(0, self.hunger - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 3)
-            self.energy = min(100, self.energy + 5)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -897,7 +982,6 @@ class DesktopPet(QWidget):
             self.thirst = max(0, self.thirst - 35)
             self.mood = min(100, self.mood + 15)
             self.bond = min(100, self.bond + 2)
-            self.energy = min(100, self.energy + 3)
             self.engine.set_state(PetState.SPECIAL, 1.5)
             self._show_name_temp()
             self._say("feeding")
@@ -942,6 +1026,9 @@ class DesktopPet(QWidget):
         self._hide_callback()
         if self._dialogue is not None:
             cleanup_dialogue(self._dialogue)
+        if self._status_panel is not None:
+            self._status_panel.cleanup()
+            self._status_panel = None
         save_config(self.config)
         if self.tray:
             self.tray.stop()
