@@ -420,6 +420,7 @@ class DesktopPet(QWidget):
         self._status_auto_timer.timeout.connect(self._hide_status_panel)
 
         self._recovery_popup = None
+        self._passive_last = {}
 
         self._dragging = False
         self._drag_offset = QPoint()
@@ -689,8 +690,11 @@ class DesktopPet(QWidget):
             r = 0.5
             self.mood = min(100, self.mood + 1)
             self.energy = min(100, self.energy + 1)
+            self._notify_passive("😊", "心情 +1", "mood")
+            self._notify_passive("⚡", "精力 +1", "energy")
         elif hidden:
             self.energy = min(100, self.energy + 3)
+            self._notify_passive("⚡", "精力 +3", "energy")
             r = 0.8
 
         self.mood = max(0, self.mood - round(1 * r)) if not in_snap else self.mood
@@ -721,6 +725,13 @@ class DesktopPet(QWidget):
         self._notify_recovery("⚡", "精力 +20", 0)
         self._notify_recovery("😊", "心情 +5", 1200)
         self._say("greeting")
+
+    def _notify_passive(self, emoji: str, text: str, key: str):
+        """Throttled passive recovery notification — max once per 90s per stat."""
+        now = time.time()
+        if now - self._passive_last.get(key, 0) > 90:
+            self._passive_last[key] = now
+            self._notify_recovery(emoji, text, 0)
 
     def _notify_recovery(self, emoji: str, text: str, delay_ms: int = 0):
         """Show a floating recovery notification above the pet after a delay."""
