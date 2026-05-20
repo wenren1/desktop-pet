@@ -145,61 +145,67 @@ class CallbackWidget(QWidget):
 
 
 class ParticleEffect(QWidget):
-    """Animated particles floating up from the pet."""
+    """Animated particles floating up from the pet — overlay above pet."""
 
     def __init__(self, parent, emoji: str, color: QColor, count: int = 5):
         super().__init__()
         self._parent = parent
-        self._opacity = 1.0
         self._life = 0.0
         self._emoji = emoji
-        self._color = color
 
         pp = parent.pos()
         pw = parent.width()
         ph = parent.height()
-        w, h = 120, 80
+        w, h = 100, 90
+        px = pp.x() + pw // 2 - w // 2
+        py = pp.y() - h + 10
+
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().availableGeometry()
+        if py < screen.top():
+            py = pp.y() + ph // 2 - h // 2
+        px = max(screen.left(), min(screen.right() - w, px))
+
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setFixedSize(w, h)
-        self.move(pp.x() + pw // 2 - w // 2, pp.y() - h)
+        self.move(px, py)
 
-        # Generate random particles
         self._particles = []
         for _ in range(count):
             self._particles.append({
-                'x': random.uniform(20, w - 20),
-                'y': random.uniform(h * 0.3, h - 10),
-                'vx': random.uniform(-15, 15),
-                'vy': random.uniform(-45, -20),
-                'life': random.uniform(0.0, 0.4),
-                'max_life': random.uniform(0.8, 1.3),
+                'x': random.uniform(15, w - 15),
+                'y': random.uniform(h - 25, h - 5),
+                'vx': random.uniform(-20, 20),
+                'vy': random.uniform(-50, -25),
+                'size': random.uniform(14, 22),
+                'life': 0.0,
+                'max_life': random.uniform(0.7, 1.2),
             })
 
-        self._wm = None if not self.isVisible() else None  # deferred to showEvent
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._tick)
-        self._anim_timer.start(33)
+        self._anim_timer.start(30)
         self.show()
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._wm is None:
-            self._wm = WindowManager(int(self.winId()))
-            self._wm.set_topmost()
-            self._wm.disable_transparent()
+        wm = WindowManager(int(self.winId()))
+        wm.set_topmost()
+        wm.disable_transparent()
 
     def _tick(self):
-        self._life += 0.033
+        self._life += 0.03
         all_dead = True
         for p in self._particles:
-            p['x'] += p['vx'] * 0.033
-            p['y'] += p['vy'] * 0.033
-            p['life'] += 0.033
+            p['x'] += p['vx'] * 0.03
+            p['y'] += p['vy'] * 0.03
+            p['vy'] += 2
+            p['life'] += 0.03
             if p['life'] < p['max_life']:
                 all_dead = False
-        if all_dead or self._life > 1.8:
+        if all_dead or self._life > 1.5:
             self._anim_timer.stop()
             self.hide()
             self.deleteLater()
@@ -213,12 +219,13 @@ class ParticleEffect(QWidget):
             t = pt['life'] / pt['max_life'] if pt['max_life'] > 0 else 1
             if t >= 1:
                 continue
-            alpha = 1.0 - t
-            size = 10 + (1 - t) * 6
+            alpha = max(0.0, 1.0 - t)
+            sz = int(pt['size'] * (1.0 + t * 0.3))
             p.setOpacity(alpha)
-            p.setFont(QFont("Segoe UI Emoji", int(size)))
+            p.setFont(QFont("Segoe UI Emoji", sz))
             p.setPen(Qt.white)
-            p.drawText(QRectF(pt['x'] - 8, pt['y'] - 8, 16, 16), Qt.AlignCenter, self._emoji)
+            p.drawText(QRectF(pt['x'] - sz, pt['y'] - sz, sz * 2, sz * 2),
+                       Qt.AlignCenter, self._emoji)
         p.end()
 
     def cleanup(self):
