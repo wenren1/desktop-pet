@@ -1122,11 +1122,9 @@ class DesktopPet(QWidget):
                 self._snap_target = None
                 self._snap_timer.stop()
                 self.mood = min(100, self.mood + 5)
-                self.bond = min(100, self.bond + 1)
             else:
                 self.engine.set_state(PetState.CLICK, 1.0)
                 self.mood = min(100, self.mood + 3)
-                self.bond = min(100, self.bond + 1)
             self._say("click")
         elif event.button() == Qt.RightButton:
             self._show_context_menu(event.globalPosition().toPoint())
