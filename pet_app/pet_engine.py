@@ -25,6 +25,9 @@ STATE_SHEET = {"idle": "idle.png", "walk": "walk.png",
 # Frame counts per state (standard layout)
 FRAME_COUNTS = {"idle": 8, "walk": 6, "click": 4, "special": 4}
 
+# Animation speed: frame_interval multiplier per state (>1 = slower)
+ANIM_SPEED = {"idle": 3.0, "walk": 2.0, "click": 1.5, "special": 1.5}
+
 
 class PetState:
     IDLE = "idle"
@@ -44,6 +47,8 @@ class PetEngine:
         self.frame = 0
         self.frame_timer = 0.0
         self.frame_interval = 1.0 / self.fps
+        self._anim_position = 0.0
+        self._frame_blend = 0.0
 
         # Walk target
         self.walk_target_x = 0
@@ -120,6 +125,8 @@ class PetEngine:
         self.state = state
         self.frame = 0
         self.frame_timer = 0.0
+        self._anim_position = 0.0
+        self._frame_blend = 0.0
         self.state_duration = duration
         self.state_timer = time.time() if duration > 0 else 0.0
         self._transition_timer = 0.0
@@ -167,10 +174,11 @@ class PetEngine:
             self._blink = False
             self._blink_timer = 0.0
 
-        if self.frame_timer >= self.frame_interval:
-            self.frame_timer -= self.frame_interval
-            max_frames = FRAME_COUNTS.get(self.state, 4)
-            self.frame = (self.frame + 1) % max_frames
+        state_interval = self.frame_interval * ANIM_SPEED.get(self.state, 1.5)
+        max_frames = FRAME_COUNTS.get(self.state, 4)
+        self._anim_position += dt / state_interval
+        self.frame = int(self._anim_position) % max_frames
+        self._frame_blend = self._anim_position - int(self._anim_position)
 
         # Auto-return to idle after timed states
         if self.state_duration > 0 and self.state != PetState.IDLE:
@@ -266,13 +274,25 @@ class PetEngine:
             self._draw_fallback(painter, w, h)
             return
 
-        src_w = sheet.width() // FRAME_COUNTS.get(self.state, 1)
+        max_frames = FRAME_COUNTS.get(self.state, 1)
+        src_w = sheet.width() // max_frames
         src_h = sheet.height()
-        src_x = self.frame * src_w
-
         target = QRect(0, 0, w, h)
+
+        # Current frame
+        src_x = self.frame * src_w
         source = QRect(src_x, 0, src_w, src_h)
         painter.drawImage(target, sheet, source)
+
+        # Blend to next frame for smooth interpolation
+        if self._frame_blend > 0.01:
+            next_frame = (self.frame + 1) % max_frames
+            nsrc_x = next_frame * src_w
+            nsource = QRect(nsrc_x, 0, src_w, src_h)
+            painter.save()
+            painter.setOpacity(self._frame_blend)
+            painter.drawImage(target, sheet, nsource)
+            painter.restore()
 
     # ── Fallback geometric drawing ────────────────────────
     def _draw_fallback(self, painter: QPainter, w: int, h: int):
