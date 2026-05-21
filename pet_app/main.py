@@ -960,6 +960,9 @@ class DesktopPet(QWidget):
             if random.random() < 0.0003:
                 self._say("late_night")
 
+        # Dialogue probability boost when low mood
+        mood_mult = 3.0 if self.mood < 30 else 1.0
+
         # Remind rest after 30 min no interaction
         if elapsed > 1800 and random.random() < 0.0006 * mood_mult:
             self._say("remind_rest")
@@ -967,9 +970,6 @@ class DesktopPet(QWidget):
         # Long idle after 10 min
         if elapsed > 600 and random.random() < 0.0004 * mood_mult:
             self._say("long_idle")
-
-        # Dialogue probability boost when low mood
-        mood_mult = 3.0 if self.mood < 30 else 1.0
 
         # Low mood
         if self.mood < 40 and random.random() < 0.0005 * mood_mult:
